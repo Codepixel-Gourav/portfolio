@@ -7,11 +7,14 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.web.client.RestClientResponseException;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.client.RestTemplate;
 import org.springframework.web.util.UriComponentsBuilder;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import javax.crypto.Cipher;
 import javax.crypto.spec.GCMParameterSpec;
@@ -27,6 +30,7 @@ import java.util.Map;
 
 @RestController
 public class MetaOAuthController {
+    private static final Logger LOGGER = LoggerFactory.getLogger(MetaOAuthController.class);
     private static final String STATE_SESSION_KEY = "meta_oauth_state";
     private static final byte[] SUCCESS_PAGE = ("<!doctype html><html><head><meta charset=\"utf-8\">"
             + "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>Instagram connected</title>"
@@ -106,6 +110,7 @@ public class MetaOAuthController {
             @RequestParam(required = false) String error,
             HttpServletRequest request) {
         if (error != null || code == null || code.isBlank() || state == null || state.isBlank()) {
+            LOGGER.warn("Meta OAuth callback did not contain a usable authorization code and state, or the user denied access.");
             return errorPage(HttpStatus.BAD_REQUEST);
         }
 
@@ -113,22 +118,30 @@ public class MetaOAuthController {
         Object expectedState = session == null ? null : session.getAttribute(STATE_SESSION_KEY);
         if (!(expectedState instanceof String expected)
                 || !MessageDigest.isEqual(expected.getBytes(StandardCharsets.UTF_8), state.getBytes(StandardCharsets.UTF_8))) {
+            LOGGER.warn("Meta OAuth callback rejected because session state was missing or did not match; sessionPresent={}", session != null);
             return errorPage(HttpStatus.BAD_REQUEST);
         }
         session.removeAttribute(STATE_SESSION_KEY);
 
         if (!oauthConfigurationPresent(true)) {
+            LOGGER.error("Meta OAuth callback is missing required Render configuration; appIdSet={}, appSecretSet={}, configIdSet={}, redirectUriSet={}, encryptionKeySet={}",
+                    !appId.isBlank(), !appSecret.isBlank(), !configId.isBlank(), !redirectUri.isBlank(), !tokenEncryptionKey.isBlank());
             return errorPage(HttpStatus.SERVICE_UNAVAILABLE);
         }
 
+        String stage = "token_exchange";
         try {
             String accessToken = exchangeCode(code);
+            stage = "business_lookup";
             String businessId = fetchClientBusinessId(accessToken);
+            stage = "instagram_account_lookup";
             List<InstagramAccount> accounts = fetchInstagramAccounts(accessToken);
             if (accounts.isEmpty()) {
+                LOGGER.error("Meta OAuth returned no Instagram accounts assigned to the connected business.");
                 return errorPage(HttpStatus.BAD_REQUEST);
             }
             String accountsJson = objectMapper.writeValueAsString(accounts);
+            stage = "encrypted_database_store";
             jdbc.update("""
                     INSERT INTO meta_instagram_connection
                         (id, encrypted_access_token, client_business_id, instagram_accounts, configuration_id)
@@ -143,7 +156,11 @@ public class MetaOAuthController {
             return ResponseEntity.ok().header("Cache-Control", "no-store").header("Content-Type", "text/html; charset=utf-8")
                     .body(SUCCESS_PAGE);
         } catch (Exception exception) {
-            // Never log the authorization code, token, request URL, or Meta response body.
+            // Log only the fixed stage and exception type. Never log the code, token, request URL, or response body.
+            LOGGER.error("Meta OAuth callback failed at stage={} exceptionType={}", stage, exception.getClass().getSimpleName());
+            if (exception instanceof RestClientResponseException responseException) {
+                LOGGER.error("Meta OAuth API returned HTTP status {} at stage={}", responseException.getStatusCode().value(), stage);
+            }
             return errorPage(HttpStatus.BAD_GATEWAY);
         }
     }
