@@ -15,3 +15,17 @@ Before deploying this integration, add these environment variables in the Render
 - `META_GRAPH_VERSION` — optional Graph API version; defaults to `v27.0`.
 
 Once deployed and configured, sign in to the portfolio admin and visit `/api/admin/meta/connect` to start the connection. This only connects the Instagram business account; it does not publish posts, reply to DMs/comments, create ads, or spend money. Keep the Meta app in Development mode for initial testing. Add the relevant webhook and review work before enabling those automations or connecting outside testers.
+
+## Social Studio (Instagram content publishing)
+
+The admin page at /social-admin.html shows the Instagram connection and post queue. It is protected by the existing admin session. Publishing is paused by default. After reviewing the editorial approach, the admin can enable it once; the scheduler then queues two evergreen engineering posts each day at 11:00 and 19:00 Asia/Kolkata time, maintains a seven-day queue, renders branded PNG cards, and publishes through the Instagram Graph API. Failed posts are held for review and are never retried automatically.
+
+The initial content library is curated evergreen copy, not live technology news or AI-generated copy. No separate AI provider key is required. An admin can create one-off drafts; drafts need an explicit approve action.
+
+## Instagram DMs and comments
+
+The app has a signed Instagram webhook at https://portfolio-ic6d.onrender.com/webhooks/meta/instagram. Add a strong random META_WEBHOOK_VERIFY_TOKEN secret in Render, deploy/restart, then configure this callback and verify token in Meta Developer Webhooks and subscribe the app to the supported Instagram messages and comments fields. Meta permission review and app-mode restrictions still apply. The webhook validates Meta's HMAC signature, deduplicates event ids, sends rule-based replies from the stated SystemCraft service catalog, avoids quoting prices or promises, and marks failures for provider retry. These responses are rule-based rather than an LLM; the dashboard reports that subscriptions are still needed.
+
+## Ads
+
+The initial Instagram connection did not include an ad account. The app does not create, schedule or launch ads. Connect the intended ad account first, then implement and review the Marketing API campaign path with a mandatory per-campaign approval and explicit INR budget cap before any launch. The existing ads_management permission alone does not launch an ad or spend money.

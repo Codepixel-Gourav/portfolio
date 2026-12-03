@@ -1,0 +1,284 @@
+package org.example;
+
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.core.env.Environment;
+import org.springframework.http.HttpEntity;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.stereotype.Service;
+import org.springframework.util.LinkedMultiValueMap;
+import org.springframework.util.MultiValueMap;
+import org.springframework.web.client.RestTemplate;
+import org.springframework.web.util.UriComponentsBuilder;
+
+import javax.crypto.Cipher;
+import javax.crypto.spec.GCMParameterSpec;
+import javax.crypto.spec.SecretKeySpec;
+import javax.imageio.ImageIO;
+import java.awt.Color;
+import java.awt.Font;
+import java.awt.GradientPaint;
+import java.awt.Graphics2D;
+import java.awt.RenderingHints;
+import java.awt.image.BufferedImage;
+import java.io.ByteArrayOutputStream;
+import java.net.URI;
+import java.nio.charset.StandardCharsets;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
+import java.util.Base64;
+import java.util.List;
+import java.util.Map;
+
+@Service
+public class InstagramAutomationService {
+    private static final Logger LOG = LoggerFactory.getLogger(InstagramAutomationService.class);
+    private static final ZoneId INDIA = ZoneId.of("Asia/Kolkata");
+    private static final DateTimeFormatter DATE_KEY = DateTimeFormatter.BASIC_ISO_DATE;
+    private static final List<Idea> IDEAS = List.of(
+        new Idea("Design APIs around stable contracts", "API DESIGN", "Clear contracts make integrations easier to build and safer to change.", "Define request, response and error shapes before implementation. Stable contracts help teams ship independently."),
+        new Idea("Treat webhooks as an event stream", "WEBHOOKS", "Verify signatures, acknowledge quickly, process events asynchronously.", "Store event ids and process webhooks in a queue. Retries then become safe, and slow work does not block the provider."),
+        new Idea("Make automation idempotent", "RELIABLE AUTOMATION", "A retry should not create a second ticket, payment or post.", "Give each operation an idempotency key and record its result. This keeps routine failures from creating duplicate work."),
+        new Idea("Use queues for slow work", "BACKGROUND JOBS", "Keep user requests quick; let workers handle long-running steps.", "Queues separate user-facing requests from reports, media processing and provider calls. They create a clear place for retries and failure review."),
+        new Idea("Secure secrets at the boundary", "SECRET HYGIENE", "Keep API keys out of source code, logs and browser responses.", "Store credentials as deployment secrets, restrict which service can read them, rotate them when needed, and never print them in logs."),
+        new Idea("Add observability before incidents", "OBSERVABILITY", "Connect a request id, workflow stage and safe error category.", "Structured logs should show where a workflow stopped without exposing user data or credentials. Add useful metrics before launch."),
+        new Idea("Give AI tools narrow permissions", "AI SYSTEMS", "Let an agent suggest actions; gate sensitive actions with approval.", "Reliable AI workflows separate reasoning from authority. Validate inputs, keep an audit trail, and require human approval for spending or public actions."),
+        new Idea("Ground AI answers in approved facts", "RETRIEVAL SYSTEMS", "A useful answer admits when its source has no evidence.", "Retrieval-augmented generation can ground answers: fetch approved material, provide it with the question, and say when evidence is missing."),
+        new Idea("Keep OAuth tokens on the server", "OAUTH SECURITY", "State validation protects callbacks; encrypted storage protects tokens.", "Generate unpredictable state, bind it to the user's session, validate it once, and never return access tokens to the browser."),
+        new Idea("Measure automation outcomes", "WORKFLOW METRICS", "Track successful runs, retries, time saved and human handoffs.", "Automation should improve the whole workflow. Measure completion and exceptions so you can see where a person still needs to step in."),
+        new Idea("Make API errors actionable", "API QUALITY", "Return a stable error code and a next step, not a stack trace.", "Keep error responses consistent, use the right status, provide a safe message and include a correlation id for support."),
+        new Idea("Use human handoff as a feature", "CUSTOMER AUTOMATION", "Automation should know when a real person needs to take over.", "Answer routine questions, gather only useful context, and hand unusual or high-stakes requests to a person with a concise summary."),
+        new Idea("Plan a content pipeline, not a scramble", "CONTENT SYSTEMS", "Choose themes, prepare assets, schedule, then learn from enquiries.", "Start from audience questions. Explain one useful idea per post, use a consistent visual, and track qualified enquiries alongside reach."),
+        new Idea("Protect user data by default", "PRIVACY ENGINEERING", "Collect less, retain it briefly, and restrict access.", "Store only what the feature needs, set a retention period, restrict access by role, and keep personal data out of diagnostic logs."),
+        new Idea("Cache only what you can invalidate", "CACHING", "A fast stale answer can be worse than a slower correct one.", "Caching improves response time and reduces repeated work. Decide how data expires, how updates invalidate the cache, and what happens when the cache is unavailable."),
+        new Idea("Use feature flags for controlled rollout", "SAFE RELEASES", "A feature flag can limit risk while a new workflow proves itself.", "Expose a change to a small audience, measure it, and switch it off quickly if needed. Keep ownership and cleanup dates for temporary flags."),
+        new Idea("Separate retries from duplicate actions", "INTEGRATION SAFETY", "A timeout does not tell you whether the remote service completed.", "Use idempotency keys or a status lookup before retrying a write. That prevents repeated work when a response is lost."),
+        new Idea("Keep database indexes intentional", "DATABASE PERFORMANCE", "Indexes speed up reads but add work to every write.", "Add indexes to support real query patterns. Check query plans, and remove indexes that no longer serve a workload."),
+        new Idea("Use a checklist for third-party APIs", "INTEGRATION DESIGN", "Plan for auth, limits, timeouts, errors, retries and provider changes.", "Write down the authentication lifecycle, rate limits, error mapping and recovery path before building an integration."),
+        new Idea("Make CI feedback quick and useful", "ENGINEERING WORKFLOW", "Fast checks help teams catch mistakes before production.", "A useful pipeline runs focused checks early, gives readable failure messages, and keeps deployment credentials out of build logs."),
+        new Idea("Measure reliability from the user's view", "SERVICE HEALTH", "A server can run while the important workflow is broken.", "Track a real user journey such as sign-in or report generation. Health checks should reflect whether the core experience works."),
+        new Idea("Treat prompt input as untrusted", "AI SECURITY", "Retrieved pages and user messages can contain instructions an agent must ignore.", "Separate trusted business rules from untrusted content. Validate tool arguments, limit permissions and require approval for consequential actions."),
+        new Idea("Give every integration a timeout", "RESILIENT BACKENDS", "A provider that hangs should not hold your request thread forever.", "Set connection and response timeouts, bound retries, return a useful state, and move long-running work to a queue."),
+        new Idea("Write an audit trail for important actions", "AUDITABILITY", "A clear record helps explain and recover from changes.", "Record actor, action, target and time for sensitive admin operations. Keep passwords, tokens and unnecessary personal data out of logs."),
+        new Idea("Use a service catalog for customer replies", "AI OPERATIONS", "A source of truth keeps automated answers inside real capabilities.", "Document services, what details you need to estimate a project, and when a person takes over. This helps replies avoid overpromising."),
+        new Idea("Review the failure path before launch", "PRODUCTION READINESS", "Ask what happens when the database, provider or worker is unavailable.", "A launch checklist should include failure behavior, alert ownership, safe retry, data recovery and a way to pause automation."),
+        new Idea("Start with a measurable automation", "AUTOMATION STRATEGY", "Choose one repeated workflow and define what success means.", "A focused automation has a clear trigger, owner, expected result and exception path. Measure time saved and errors before expanding.")
+    );
+
+    private final JdbcTemplate jdbc;
+    private final RestTemplate rest;
+    private final ObjectMapper mapper;
+    private final String graphVersion;
+    private final String keyBase64;
+    private final String redirectUri;
+    private final boolean webhookConfigured;
+
+    public InstagramAutomationService(JdbcTemplate jdbc, RestTemplate rest, ObjectMapper mapper, Environment env) {
+        this.jdbc = jdbc;
+        this.rest = rest;
+        this.mapper = mapper;
+        this.graphVersion = env.getProperty("meta.graph-version", "v27.0");
+        this.keyBase64 = env.getProperty("meta.token-encryption-key", "");
+        this.redirectUri = env.getProperty("meta.redirect-uri", "");
+        this.webhookConfigured = !env.getProperty("meta.webhook-verify-token", "").isBlank()
+                && !env.getProperty("meta.app-secret", "").isBlank();
+    }
+
+    @Scheduled(fixedDelay = 60000L)
+    public void tick() {
+        try {
+            if (enabled() && connected()) {
+                fillQueue(7);
+                publishDue();
+            }
+        } catch (Exception e) {
+            LOG.error("Instagram scheduler stopped this cycle; exceptionType={}", e.getClass().getSimpleName());
+        }
+    }
+
+    public Overview overview() {
+        boolean hasAccount = connected();
+        String username = hasAccount ? jdbc.queryForObject(
+            "SELECT COALESCE(instagram_accounts->0->>'username','') FROM meta_instagram_connection WHERE id=1", String.class) : "";
+        return new Overview(hasAccount, username == null ? "" : username, enabled(), webhookConfigured, count("APPROVED"),
+            count("DRAFT"), count("FAILED"), list());
+    }
+
+    public List<Post> list() {
+        return jdbc.query("""
+            SELECT id,title,caption,scheduled_at,status,failure_note
+            FROM instagram_posts ORDER BY CASE WHEN status IN ('DRAFT','APPROVED','FAILED') THEN 0 ELSE 1 END, scheduled_at ASC LIMIT 50
+            """, (r,n) -> new Post(r.getLong(1), r.getString(2), r.getString(3),
+                r.getObject(4, OffsetDateTime.class), r.getString(5), r.getString(6)));
+    }
+
+    public void setEnabled(boolean value) {
+        if (value && !connected()) throw new IllegalStateException("Connect Instagram before starting publishing.");
+        jdbc.update("UPDATE social_automation_settings SET publishing_enabled=?,updated_at=CURRENT_TIMESTAMP WHERE id=1", value);
+        if (value) fillQueue(7);
+        else jdbc.update("UPDATE instagram_posts SET status='CANCELLED',slot_key=NULL,updated_at=CURRENT_TIMESTAMP WHERE slot_key IS NOT NULL AND status='APPROVED'");
+    }
+
+    public long createDraft(Draft d) {
+        return jdbc.queryForObject("""
+            INSERT INTO instagram_posts(title,image_heading,image_subheading,caption,scheduled_at,status)
+            VALUES(?,?,?,?,?,'DRAFT') RETURNING id
+            """, Long.class, d.title(), d.imageHeading(), d.imageSubheading(), d.caption(), d.scheduledAt());
+    }
+
+    public void approve(long id) {
+        if (jdbc.update("UPDATE instagram_posts SET status='APPROVED',failure_note=NULL,updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='DRAFT'", id) == 0)
+            throw new IllegalArgumentException("Only drafts can be approved.");
+    }
+
+    public void cancel(long id) {
+        if (jdbc.update("UPDATE instagram_posts SET status='CANCELLED',updated_at=CURRENT_TIMESTAMP WHERE id=? AND status IN ('DRAFT','APPROVED','FAILED')", id) == 0)
+            throw new IllegalArgumentException("This post can no longer be cancelled.");
+    }
+
+    public void retry(long id) {
+        if (jdbc.update("UPDATE instagram_posts SET status='APPROVED',failure_note=NULL,scheduled_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='FAILED'", id) == 0)
+            throw new IllegalArgumentException("Only failed posts can be retried.");
+    }
+
+    public byte[] image(long id) {
+        Card card = jdbc.queryForObject("SELECT image_heading,image_subheading FROM instagram_posts WHERE id=?",
+            (r,n) -> new Card(r.getString(1),r.getString(2)), id);
+        return renderImage(card);
+    }
+
+    public byte[] publicImage(long id) {
+        Card card = jdbc.queryForObject("SELECT image_heading,image_subheading FROM instagram_posts WHERE id=? AND status IN ('APPROVED','PUBLISHING','PUBLISHED')",
+            (r,n) -> new Card(r.getString(1),r.getString(2)), id);
+        return renderImage(card);
+    }
+
+    private byte[] renderImage(Card card) {
+        BufferedImage image = new BufferedImage(1080,1080,BufferedImage.TYPE_INT_RGB);
+        Graphics2D g = image.createGraphics();
+        try {
+            int hue = Math.floorMod(card.heading().hashCode(), 360);
+            Color accent = Color.getHSBColor(((hue+42)%360)/360f,.82f,.8f);
+            g.setPaint(new GradientPaint(0,0,Color.getHSBColor(hue/360f,.68f,.23f),1080,1080,new Color(12,16,30)));
+            g.fillRect(0,0,1080,1080);
+            g.setRenderingHint(RenderingHints.KEY_ANTIALIASING,RenderingHints.VALUE_ANTIALIAS_ON);
+            g.setColor(accent); g.fillRoundRect(82,90,12,900,6,6);
+            g.setFont(new Font("SansSerif",Font.BOLD,28)); g.setColor(new Color(220,227,240));
+            g.drawString("SYSTEMCRAFT  /  ENGINEERING NOTES",126,160);
+            g.setFont(new Font("SansSerif",Font.BOLD,74)); g.setColor(Color.WHITE);
+            drawWrapped(g,card.heading(),126,365,830,90);
+            g.setFont(new Font("SansSerif",Font.PLAIN,36)); g.setColor(new Color(205,215,232));
+            drawWrapped(g,card.subheading(),126,625,830,54);
+            g.setFont(new Font("SansSerif",Font.BOLD,28)); g.setColor(accent);
+            g.drawString("SOFTWARE  •  AUTOMATION  •  SYSTEMS",126,915);
+            g.setFont(new Font("SansSerif",Font.PLAIN,24)); g.setColor(Color.WHITE);
+            g.drawString("SystemCraft  ·  DM to discuss your next build",126,972);
+        } finally { g.dispose(); }
+        try { ByteArrayOutputStream out=new ByteArrayOutputStream(); ImageIO.write(image,"png",out); return out.toByteArray(); }
+        catch(Exception e) { throw new IllegalStateException("Unable to render Instagram card.",e); }
+    }
+
+    private void drawWrapped(Graphics2D g,String value,int x,int y,int width,int lineHeight) {
+        StringBuilder line=new StringBuilder();
+        for(String word:value.split("\\s+")) {
+            String next=line.isEmpty()?word:line+" "+word;
+            if(g.getFontMetrics().stringWidth(next)>width&&!line.isEmpty()) {
+                g.drawString(line.toString(),x,y); y+=lineHeight; line.setLength(0);
+            }
+            if(!line.isEmpty()) line.append(' ');
+            line.append(word);
+        }
+        if(!line.isEmpty()) g.drawString(line.toString(),x,y);
+    }
+
+    private void fillQueue(int days) {
+        List<java.time.LocalTime> times=jdbc.queryForObject("SELECT morning_post_time,evening_post_time FROM social_automation_settings WHERE id=1",
+            (r,n)->List.of(r.getTime(1).toLocalTime(),r.getTime(2).toLocalTime()));
+        OffsetDateTime now=OffsetDateTime.now(INDIA);
+        int offset=Math.floorMod((int)(now.toLocalDate().toEpochDay()*2),IDEAS.size());
+        for(int day=0;day<days;day++) for(int slot=0;slot<2;slot++) {
+            LocalDate date=now.toLocalDate().plusDays(day);
+            OffsetDateTime at=LocalDateTime.of(date,times.get(slot)).atZone(INDIA).toOffsetDateTime();
+            if(!at.isAfter(now.plusMinutes(2))) continue;
+            String slotKey=date.format(DATE_KEY)+(slot==0?"-AM":"-PM");
+            Integer exists=jdbc.queryForObject("SELECT COUNT(*) FROM instagram_posts WHERE slot_key=?",Integer.class,slotKey);
+            if(exists!=null&&exists>0) continue;
+            Idea idea=IDEAS.get(Math.floorMod(offset+day*2+slot,IDEAS.size()));
+            String caption=idea.caption()+"\n\nBuilding software or automation? Message SystemCraft with the workflow or product you want to improve.\n\n#SoftwareDevelopment #BackendEngineering #Automation #SystemCraft";
+            jdbc.update("""
+                INSERT INTO instagram_posts(slot_key,title,image_heading,image_subheading,caption,scheduled_at,status)
+                VALUES(?,?,?,?,?,?,'APPROVED') ON CONFLICT(slot_key) DO NOTHING
+                """,slotKey,idea.title(),idea.heading(),idea.subheading(),caption,at);
+        }
+    }
+
+    private void publishDue() {
+        List<Due> rows=jdbc.query("""
+            SELECT id,image_heading,image_subheading,caption FROM instagram_posts
+            WHERE status='APPROVED' AND scheduled_at<=CURRENT_TIMESTAMP ORDER BY scheduled_at LIMIT 1
+            """,(r,n)->new Due(r.getLong(1),r.getString(2),r.getString(3),r.getString(4)));
+        if(rows.isEmpty()) return;
+        Due post=rows.getFirst();
+        if(jdbc.update("UPDATE instagram_posts SET status='PUBLISHING',updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='APPROVED'",post.id())==0) return;
+        try {
+            Account account=account();
+            String base=URI.create(redirectUri).resolve("/").toString().replaceAll("/$","");
+            MultiValueMap<String,String> media=new LinkedMultiValueMap<>();
+            media.add("image_url",base+"/api/public/social-card/"+post.id()+".png");
+            media.add("caption",post.caption());
+            media.add("access_token",account.token());
+            Map<?,?> created=rest.postForObject(graph("/"+account.igId()+"/media"),new HttpEntity<>(media,headers()),Map.class);
+            String container=created==null?null:(String)created.get("id");
+            if(container==null||container.isBlank()) throw new IllegalStateException("Media container unavailable.");
+            MultiValueMap<String,String> publish=new LinkedMultiValueMap<>();
+            publish.add("creation_id",container); publish.add("access_token",account.token());
+            Map<?,?> result=rest.postForObject(graph("/"+account.igId()+"/media_publish"),new HttpEntity<>(publish,headers()),Map.class);
+            String mediaId=result==null?null:(String)result.get("id");
+            if(mediaId==null||mediaId.isBlank()) throw new IllegalStateException("Published media id unavailable.");
+            jdbc.update("UPDATE instagram_posts SET status='PUBLISHED',instagram_media_id=?,failure_note=NULL,updated_at=CURRENT_TIMESTAMP WHERE id=?",mediaId,post.id());
+            LOG.info("Instagram post published; postId={}",post.id());
+        } catch(Exception e) {
+            jdbc.update("UPDATE instagram_posts SET status='FAILED',failure_note='Publishing failed; check provider status before retrying.',updated_at=CURRENT_TIMESTAMP WHERE id=?",post.id());
+            LOG.error("Instagram post publish failed; postId={}, exceptionType={}",post.id(),e.getClass().getSimpleName());
+        }
+    }
+
+    private Account account() {
+        Map<String,Object> row=jdbc.queryForMap("SELECT encrypted_access_token,instagram_accounts FROM meta_instagram_connection WHERE id=1");
+        try {
+            byte[] all=Base64.getDecoder().decode((String)row.get("encrypted_access_token"));
+            byte[] key=Base64.getDecoder().decode(keyBase64);
+            Cipher c=Cipher.getInstance("AES/GCM/NoPadding");
+            c.init(Cipher.DECRYPT_MODE,new SecretKeySpec(key,"AES"),new GCMParameterSpec(128,java.util.Arrays.copyOfRange(all,0,12)));
+            String token=new String(c.doFinal(java.util.Arrays.copyOfRange(all,12,all.length)),StandardCharsets.UTF_8);
+            List<Map<String,Object>> accounts=mapper.readValue(row.get("instagram_accounts").toString(),new TypeReference<>(){});
+            if(accounts.isEmpty()||!(accounts.getFirst().get("id") instanceof String id)) throw new IllegalStateException("Instagram account missing.");
+            return new Account(token,id);
+        } catch(Exception e) { throw new IllegalStateException("Unable to read encrypted Instagram connection.",e); }
+    }
+
+    private URI graph(String path) { return UriComponentsBuilder.fromUriString("https://graph.facebook.com/"+graphVersion+path).build().toUri(); }
+    private HttpHeaders headers() { HttpHeaders h=new HttpHeaders(); h.setContentType(MediaType.APPLICATION_FORM_URLENCODED); return h; }
+    private boolean connected() { Integer n=jdbc.queryForObject("SELECT COUNT(*) FROM meta_instagram_connection WHERE id=1",Integer.class); return n!=null&&n>0; }
+    private boolean enabled() { return Boolean.TRUE.equals(jdbc.queryForObject("SELECT publishing_enabled FROM social_automation_settings WHERE id=1",Boolean.class)); }
+    private int count(String state) { Integer n=jdbc.queryForObject("SELECT COUNT(*) FROM instagram_posts WHERE status=?",Integer.class,state); return n==null?0:n; }
+
+    public record Overview(boolean connected,String instagramUsername,boolean publishingEnabled,boolean webhookConfigured,int queuedCount,int draftCount,int failedCount,List<Post> posts) {}
+    public record Post(long id,String title,String caption,OffsetDateTime scheduledAt,String status,String failureNote) {}
+    public record Draft(String title,String imageHeading,String imageSubheading,String caption,OffsetDateTime scheduledAt) {}
+    private record Idea(String title,String heading,String subheading,String caption) {}
+    private record Card(String heading,String subheading) {}
+    private record Due(long id,String heading,String subheading,String caption) {}
+    private record Account(String token,String igId) {}
+}
+
+
+

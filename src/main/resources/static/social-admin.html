@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SystemCraft · Social Studio</title>
+  <link rel="stylesheet" href="social-admin.css">
+</head>
+<body>
+  <main class="shell">
+    <header class="topbar">
+      <a class="brand" href="/">SYSTEMCRAFT <span>STUDIO</span></a>
+      <a href="/" class="back">Portfolio ↗</a>
+    </header>
+
+    <section id="login-panel" class="panel login-panel" hidden>
+      <p class="eyebrow">Private workspace</p>
+      <h1>Sign in to Social Studio</h1>
+      <form id="login-form">
+        <label>Admin username<input name="username" autocomplete="username" value="Gourav" required maxlength="80"></label>
+        <label>Password<input name="password" type="password" autocomplete="current-password" required maxlength="200"></label>
+        <button class="primary" type="submit">Sign in</button>
+        <p class="status" id="login-status" role="status"></p>
+      </form>
+    </section>
+
+    <section id="studio" hidden>
+      <div class="hero">
+        <div>
+          <p class="eyebrow">SystemCraft · Instagram operations</p>
+          <h1>Social Studio</h1>
+          <p class="muted">A clear control room for scheduled posts. Publishing stays paused until you switch it on.</p>
+        </div>
+        <button class="secondary" id="logout" type="button">Sign out</button>
+      </div>
+
+      <section class="status-grid">
+        <article class="panel">
+          <p class="eyebrow">Instagram account</p>
+          <h2 id="connection-state">Checking…</h2>
+          <p class="muted" id="connection-help"></p>
+        </article>
+        <article class="panel">
+          <p class="eyebrow">Publishing schedule</p>
+          <h2>2 posts per day</h2>
+          <p class="muted">11:00 AM and 7:00 PM · India time</p>
+          <label class="switch-row"><span>Automatic publishing</span><input id="publishing-toggle" type="checkbox"><i aria-hidden="true"></i></label>
+          <p class="status" id="publishing-status" role="status"></p>
+        </article>
+        <article class="panel">
+          <p class="eyebrow">Queue health</p>
+          <div class="counts"><span><b id="queued-count">0</b> queued</span><span><b id="draft-count">0</b> drafts</span><span><b id="failed-count">0</b> failed</span></div>
+          <p class="muted">The queue fills the next 7 days when automatic publishing is on.</p>
+        </article>
+      </section>
+
+      <section class="notice panel">
+        <strong>Content approach</strong>
+        <p>Initial posts use a curated evergreen engineering library and branded graphics. They do not claim to report live technology news. Each caption invites potential clients to message SystemCraft.</p>
+      </section>
+
+      <section class="workspace">
+        <article class="panel queue-panel">
+          <div class="section-head"><div><p class="eyebrow">Publishing calendar</p><h2>Posts</h2></div><button id="refresh" class="secondary" type="button">Refresh</button></div>
+          <div id="posts" class="posts"><p class="muted">Loading queue…</p></div>
+        </article>
+
+        <aside class="panel create-panel">
+          <p class="eyebrow">One-off content</p><h2>Create a draft</h2>
+          <p class="muted">Drafts never publish until you approve them.</p>
+          <form id="draft-form">
+            <label>Post title<input name="title" required maxlength="180" placeholder="Example: Webhooks that scale"></label>
+            <label>Graphic heading<input name="imageHeading" required maxlength="180" placeholder="WEBHOOKS"></label>
+            <label>Graphic subheading<textarea name="imageSubheading" required maxlength="240" rows="3"></textarea></label>
+            <label>Caption<textarea name="caption" required maxlength="2200" rows="7"></textarea></label>
+            <label>Schedule time<input name="scheduledAt" type="datetime-local" required></label>
+            <button class="primary" type="submit">Save draft</button>
+            <p class="status" id="draft-status" role="status"></p>
+          </form>
+        </aside>
+      </section>
+
+      <section class="panel roadmap">
+        <p class="eyebrow">Other agent modules</p>
+        <h2>Direct messages, comments and ads</h2>
+        <div class="module-grid">
+          <div><b>DMs and comments</b><p id="webhook-state">Checking webhook setup…</p><p>Callback: https://portfolio-ic6d.onrender.com/webhooks/meta/instagram</p><p>Subscribe to Instagram messages and comments in Meta Webhooks after adding META_WEBHOOK_VERIFY_TOKEN in Render.</p></div>
+          <div><b>Ads</b><p>Not active. No ad account was selected during connection. No campaigns are created and no money is spent. Ad launch must remain behind a per-campaign approval and budget cap.</p></div>
+        </div>
+      </section>
+      <p class="footer-note">Access tokens stay on the server. Social actions are recorded by status; never paste secrets into this page.</p>
+    </section>
+  </main>
+  <script src="social-admin.js"></script>
+</body>
+</html>
+

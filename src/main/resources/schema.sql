@@ -13,3 +13,42 @@ CREATE TABLE IF NOT EXISTS meta_instagram_connection (
     configuration_id TEXT NOT NULL,
     updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+
+-- Social automation tables follow.
+
+CREATE TABLE IF NOT EXISTS social_automation_settings (
+    id SMALLINT PRIMARY KEY CHECK (id = 1),
+    publishing_enabled BOOLEAN NOT NULL DEFAULT FALSE,
+    morning_post_time TIME NOT NULL DEFAULT '11:00',
+    evening_post_time TIME NOT NULL DEFAULT '19:00',
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+INSERT INTO social_automation_settings (id, publishing_enabled)
+VALUES (1, FALSE)
+ON CONFLICT (id) DO NOTHING;
+
+CREATE TABLE IF NOT EXISTS instagram_posts (
+    id BIGSERIAL PRIMARY KEY,
+    slot_key VARCHAR(40) UNIQUE,
+    title VARCHAR(180) NOT NULL,
+    image_heading VARCHAR(180) NOT NULL,
+    image_subheading VARCHAR(240) NOT NULL,
+    caption TEXT NOT NULL,
+    scheduled_at TIMESTAMPTZ NOT NULL,
+    status VARCHAR(24) NOT NULL DEFAULT 'DRAFT',
+    instagram_media_id TEXT,
+    failure_note VARCHAR(240),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_instagram_posts_due ON instagram_posts (scheduled_at) WHERE status = 'APPROVED';
+
+CREATE TABLE IF NOT EXISTS instagram_webhook_events (
+    event_id VARCHAR(240) PRIMARY KEY,
+    event_type VARCHAR(24) NOT NULL,
+    processing_status VARCHAR(24) NOT NULL DEFAULT 'RECEIVED',
+    received_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    processed_at TIMESTAMPTZ,
+    failure_note VARCHAR(180)
+);
