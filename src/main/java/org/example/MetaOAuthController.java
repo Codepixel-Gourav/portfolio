@@ -169,6 +169,7 @@ public class MetaOAuthController {
         URI uri = UriComponentsBuilder.fromUriString("https://graph.facebook.com/" + graphVersion + "/oauth/access_token")
                 .queryParam("client_id", appId)
                 .queryParam("client_secret", appSecret)
+                .queryParam("redirect_uri", redirectUri)
                 .queryParam("code", code)
                 .build()
                 .encode()
