@@ -29,7 +29,7 @@
         <div>
           <p class="eyebrow">SystemCraft · Instagram operations</p>
           <h1>Social Studio</h1>
-          <p class="muted">A clear control room for scheduled posts. Publishing stays paused until you switch it on.</p>
+          <p class="muted">Every post needs your Telegram approval before its scheduled Instagram publish time.</p>
         </div>
         <button class="secondary" id="logout" type="button">Sign out</button>
       </div>
@@ -44,13 +44,14 @@
           <p class="eyebrow">Publishing schedule</p>
           <h2>2 posts per day</h2>
           <p class="muted">11:00 AM and 7:00 PM · India time</p>
-          <label class="switch-row"><span>Automatic publishing</span><input id="publishing-toggle" type="checkbox"><i aria-hidden="true"></i></label>
+          <label class="switch-row"><span>Generate daily post approvals</span><input id="publishing-toggle" type="checkbox"><i aria-hidden="true"></i></label>
           <p class="status" id="publishing-status" role="status"></p>
+          <p class="muted" id="approval-help"></p>
         </article>
         <article class="panel">
           <p class="eyebrow">Queue health</p>
-          <div class="counts"><span><b id="queued-count">0</b> queued</span><span><b id="draft-count">0</b> drafts</span><span><b id="failed-count">0</b> failed</span></div>
-          <p class="muted">The queue fills the next 7 days when automatic publishing is on.</p>
+          <div class="counts"><span><b id="pending-count">0</b> awaiting approval</span><span><b id="queued-count">0</b> approved</span><span><b id="failed-count">0</b> failed</span></div>
+          <p class="muted">The schedule is prepared 7 days ahead. Unapproved posts expire and are never published.</p>
         </article>
       </section>
 
@@ -67,14 +68,14 @@
 
         <aside class="panel create-panel">
           <p class="eyebrow">One-off content</p><h2>Create a draft</h2>
-          <p class="muted">Drafts never publish until you approve them.</p>
+          <p class="muted">New posts are sent to Telegram. They publish only after you tap Approve &amp; schedule.</p>
           <form id="draft-form">
             <label>Post title<input name="title" required maxlength="180" placeholder="Example: Webhooks that scale"></label>
             <label>Graphic heading<input name="imageHeading" required maxlength="180" placeholder="WEBHOOKS"></label>
             <label>Graphic subheading<textarea name="imageSubheading" required maxlength="240" rows="3"></textarea></label>
             <label>Caption<textarea name="caption" required maxlength="2200" rows="7"></textarea></label>
             <label>Schedule time<input name="scheduledAt" type="datetime-local" required></label>
-            <button class="primary" type="submit">Save draft</button>
+            <button class="primary" type="submit">Send for Telegram approval</button>
             <p class="status" id="draft-status" role="status"></p>
           </form>
         </aside>

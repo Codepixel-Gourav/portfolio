@@ -80,6 +80,7 @@ public class InstagramAutomationService {
     private final String keyBase64;
     private final String redirectUri;
     private final boolean webhookConfigured;
+    private final boolean telegramApprovalConfigured;
 
     public InstagramAutomationService(JdbcTemplate jdbc, RestTemplate rest, ObjectMapper mapper, Environment env) {
         this.jdbc = jdbc;
@@ -90,6 +91,10 @@ public class InstagramAutomationService {
         this.redirectUri = env.getProperty("meta.redirect-uri", "");
         this.webhookConfigured = !env.getProperty("meta.webhook-verify-token", "").isBlank()
                 && !env.getProperty("meta.app-secret", "").isBlank();
+        this.telegramApprovalConfigured = !env.getProperty("telegram.bot-token", "").isBlank()
+                && !env.getProperty("telegram.chat-id", "").isBlank()
+                && !env.getProperty("telegram.admin-user-id", "").isBlank()
+                && !env.getProperty("telegram.webhook-secret", "").isBlank();
     }
 
     @Scheduled(fixedDelay = 60000L)
@@ -97,6 +102,7 @@ public class InstagramAutomationService {
         try {
             if (enabled() && connected()) {
                 fillQueue(7);
+                jdbc.update("UPDATE instagram_posts SET status='EXPIRED',updated_at=CURRENT_TIMESTAMP WHERE status='PENDING_APPROVAL' AND scheduled_at<=CURRENT_TIMESTAMP");
                 publishDue();
             }
         } catch (Exception e) {
@@ -108,8 +114,8 @@ public class InstagramAutomationService {
         boolean hasAccount = connected();
         String username = hasAccount ? jdbc.queryForObject(
             "SELECT COALESCE(instagram_accounts->0->>'username','') FROM meta_instagram_connection WHERE id=1", String.class) : "";
-        return new Overview(hasAccount, username == null ? "" : username, enabled(), webhookConfigured, count("APPROVED"),
-            count("DRAFT"), count("FAILED"), list());
+        return new Overview(hasAccount, username == null ? "" : username, enabled(), webhookConfigured,
+            telegramApprovalConfigured, count("APPROVED"), count("PENDING_APPROVAL"), count("DRAFT"), count("FAILED"), list());
     }
 
     public List<Post> list() {
@@ -122,31 +128,54 @@ public class InstagramAutomationService {
 
     public void setEnabled(boolean value) {
         if (value && !connected()) throw new IllegalStateException("Connect Instagram before starting publishing.");
+        if (value && !telegramApprovalConfigured) throw new IllegalStateException("Configure Telegram approval first. Posts cannot publish without Telegram approval.");
         jdbc.update("UPDATE social_automation_settings SET publishing_enabled=?,updated_at=CURRENT_TIMESTAMP WHERE id=1", value);
         if (value) fillQueue(7);
-        else jdbc.update("UPDATE instagram_posts SET status='CANCELLED',slot_key=NULL,updated_at=CURRENT_TIMESTAMP WHERE slot_key IS NOT NULL AND status='APPROVED'");
+        else jdbc.update("UPDATE instagram_posts SET status='CANCELLED',slot_key=NULL,updated_at=CURRENT_TIMESTAMP WHERE slot_key IS NOT NULL AND status IN ('PENDING_APPROVAL','APPROVED')");
     }
 
     public long createDraft(Draft d) {
         return jdbc.queryForObject("""
             INSERT INTO instagram_posts(title,image_heading,image_subheading,caption,scheduled_at,status)
-            VALUES(?,?,?,?,?,'DRAFT') RETURNING id
+            VALUES(?,?,?,?,?,'PENDING_APPROVAL') RETURNING id
             """, Long.class, d.title(), d.imageHeading(), d.imageSubheading(), d.caption(), d.scheduledAt());
     }
 
     public void approve(long id) {
-        if (jdbc.update("UPDATE instagram_posts SET status='APPROVED',failure_note=NULL,updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='DRAFT'", id) == 0)
-            throw new IllegalArgumentException("Only drafts can be approved.");
+        throw new IllegalStateException("Posts must be approved using the Telegram approval button.");
+    }
+
+    public void submitDraftForApproval(long id) {
+        if (jdbc.update("UPDATE instagram_posts SET status='PENDING_APPROVAL',approval_notified_at=NULL,updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='DRAFT' AND scheduled_at>CURRENT_TIMESTAMP", id) == 0)
+            throw new IllegalArgumentException("Only future drafts can be sent for Telegram approval.");
+    }
+
+    public List<ApprovalPost> pendingApprovals() {
+        return jdbc.query("""
+            SELECT id,title,image_heading,image_subheading,caption,scheduled_at FROM instagram_posts
+            WHERE status='PENDING_APPROVAL' AND approval_notified_at IS NULL
+              AND scheduled_at > CURRENT_TIMESTAMP AND scheduled_at <= CURRENT_TIMESTAMP + INTERVAL '24 hours'
+            ORDER BY scheduled_at LIMIT 10
+            """, (r,n) -> new ApprovalPost(r.getLong(1),r.getString(2),r.getString(3),r.getString(4),r.getString(5),r.getObject(6,OffsetDateTime.class)));
+    }
+
+    public void markApprovalSent(long id) {
+        jdbc.update("UPDATE instagram_posts SET approval_notified_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='PENDING_APPROVAL' AND approval_notified_at IS NULL", id);
+    }
+
+    public boolean resolveTelegramApproval(long id, boolean approve) {
+        String next = approve ? "APPROVED" : "CANCELLED";
+        return jdbc.update("UPDATE instagram_posts SET status=?,approval_notified_at=COALESCE(approval_notified_at,CURRENT_TIMESTAMP),failure_note=NULL,updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='PENDING_APPROVAL' AND scheduled_at>CURRENT_TIMESTAMP", next, id) > 0;
     }
 
     public void cancel(long id) {
-        if (jdbc.update("UPDATE instagram_posts SET status='CANCELLED',updated_at=CURRENT_TIMESTAMP WHERE id=? AND status IN ('DRAFT','APPROVED','FAILED')", id) == 0)
+        if (jdbc.update("UPDATE instagram_posts SET status='CANCELLED',updated_at=CURRENT_TIMESTAMP WHERE id=? AND status IN ('DRAFT','PENDING_APPROVAL','APPROVED','FAILED')", id) == 0)
             throw new IllegalArgumentException("This post can no longer be cancelled.");
     }
 
     public void retry(long id) {
-        if (jdbc.update("UPDATE instagram_posts SET status='APPROVED',failure_note=NULL,scheduled_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='FAILED'", id) == 0)
-            throw new IllegalArgumentException("Only failed posts can be retried.");
+        if (jdbc.update("UPDATE instagram_posts SET status='PENDING_APPROVAL',failure_note=NULL,scheduled_at=CURRENT_TIMESTAMP + INTERVAL '1 hour',approval_notified_at=NULL,updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='FAILED'", id) == 0)
+            throw new IllegalArgumentException("Only failed posts can be resubmitted for approval.");
     }
 
     public byte[] image(long id) {
@@ -156,7 +185,7 @@ public class InstagramAutomationService {
     }
 
     public byte[] publicImage(long id) {
-        Card card = jdbc.queryForObject("SELECT image_heading,image_subheading FROM instagram_posts WHERE id=? AND status IN ('APPROVED','PUBLISHING','PUBLISHED')",
+        Card card = jdbc.queryForObject("SELECT image_heading,image_subheading FROM instagram_posts WHERE id=? AND status IN ('PENDING_APPROVAL','APPROVED','PUBLISHING','PUBLISHED')",
             (r,n) -> new Card(r.getString(1),r.getString(2)), id);
         return renderImage(card);
     }
@@ -215,7 +244,7 @@ public class InstagramAutomationService {
             String caption=idea.caption()+"\n\nBuilding software or automation? Message SystemCraft with the workflow or product you want to improve.\n\n#SoftwareDevelopment #BackendEngineering #Automation #SystemCraft";
             jdbc.update("""
                 INSERT INTO instagram_posts(slot_key,title,image_heading,image_subheading,caption,scheduled_at,status)
-                VALUES(?,?,?,?,?,?,'APPROVED') ON CONFLICT(slot_key) DO NOTHING
+                VALUES(?,?,?,?,?,?,'PENDING_APPROVAL') ON CONFLICT(slot_key) DO NOTHING
                 """,slotKey,idea.title(),idea.heading(),idea.subheading(),caption,at);
         }
     }
@@ -223,7 +252,7 @@ public class InstagramAutomationService {
     private void publishDue() {
         List<Due> rows=jdbc.query("""
             SELECT id,image_heading,image_subheading,caption FROM instagram_posts
-            WHERE status='APPROVED' AND scheduled_at<=CURRENT_TIMESTAMP ORDER BY scheduled_at LIMIT 1
+            WHERE status='APPROVED' AND approval_notified_at IS NOT NULL AND scheduled_at<=CURRENT_TIMESTAMP ORDER BY scheduled_at LIMIT 1
             """,(r,n)->new Due(r.getLong(1),r.getString(2),r.getString(3),r.getString(4)));
         if(rows.isEmpty()) return;
         Due post=rows.getFirst();
@@ -271,8 +300,9 @@ public class InstagramAutomationService {
     private boolean enabled() { return Boolean.TRUE.equals(jdbc.queryForObject("SELECT publishing_enabled FROM social_automation_settings WHERE id=1",Boolean.class)); }
     private int count(String state) { Integer n=jdbc.queryForObject("SELECT COUNT(*) FROM instagram_posts WHERE status=?",Integer.class,state); return n==null?0:n; }
 
-    public record Overview(boolean connected,String instagramUsername,boolean publishingEnabled,boolean webhookConfigured,int queuedCount,int draftCount,int failedCount,List<Post> posts) {}
+    public record Overview(boolean connected,String instagramUsername,boolean publishingEnabled,boolean webhookConfigured,boolean telegramApprovalConfigured,int queuedCount,int pendingApprovalCount,int draftCount,int failedCount,List<Post> posts) {}
     public record Post(long id,String title,String caption,OffsetDateTime scheduledAt,String status,String failureNote) {}
+    public record ApprovalPost(long id,String title,String heading,String subheading,String caption,OffsetDateTime scheduledAt) {}
     public record Draft(String title,String imageHeading,String imageSubheading,String caption,OffsetDateTime scheduledAt) {}
     private record Idea(String title,String heading,String subheading,String caption) {}
     private record Card(String heading,String subheading) {}

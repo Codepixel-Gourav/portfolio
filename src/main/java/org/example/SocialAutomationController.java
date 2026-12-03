@@ -39,9 +39,9 @@ public class SocialAutomationController {
         return ResponseEntity.status(201).body(Map.of("id", id));
     }
 
-    @PostMapping("/api/admin/social/posts/{id}/approve")
-    public ResponseEntity<Void> approve(@PathVariable long id) {
-        automation.approve(id);
+    @PostMapping("/api/admin/social/posts/{id}/submit-approval")
+    public ResponseEntity<Void> submitApproval(@PathVariable long id) {
+        automation.submitDraftForApproval(id);
         return ResponseEntity.noContent().build();
     }
 

@@ -42,6 +42,10 @@ CREATE TABLE IF NOT EXISTS instagram_posts (
     created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+ALTER TABLE instagram_posts ADD COLUMN IF NOT EXISTS approval_notified_at TIMESTAMPTZ;
+-- Existing automatically approved queue rows must be reviewed before they can publish.
+UPDATE instagram_posts SET status='PENDING_APPROVAL',updated_at=CURRENT_TIMESTAMP
+WHERE status='APPROVED' AND approval_notified_at IS NULL;
 CREATE INDEX IF NOT EXISTS idx_instagram_posts_due ON instagram_posts (scheduled_at) WHERE status = 'APPROVED';
 
 CREATE TABLE IF NOT EXISTS instagram_webhook_events (

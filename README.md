@@ -18,9 +18,19 @@ Once deployed and configured, sign in to the portfolio admin and visit `/api/adm
 
 ## Social Studio (Instagram content publishing)
 
-The admin page at /social-admin.html shows the Instagram connection and post queue. It is protected by the existing admin session. Publishing is paused by default. After reviewing the editorial approach, the admin can enable it once; the scheduler then queues two evergreen engineering posts each day at 11:00 and 19:00 Asia/Kolkata time, maintains a seven-day queue, renders branded PNG cards, and publishes through the Instagram Graph API. Failed posts are held for review and are never retried automatically.
+The admin page at /social-admin.html shows the Instagram connection and post queue. It is protected by the existing admin session. Daily post generation stays off by default. When enabled, the scheduler prepares two evergreen engineering posts per day at 11:00 and 19:00 Asia/Kolkata time and maintains a seven-day horizon. Every post starts in `PENDING_APPROVAL`; the Telegram bot sends the branded image, caption and scheduled time with **Approve & schedule** and **Reject** buttons. Only an approval callback from the configured Telegram owner account changes a post to `APPROVED`. The Instagram scheduler publishes an approved post only at its scheduled time. Unapproved posts expire; disabling the schedule cancels pending generated posts and approved scheduled posts. Dashboard actions cannot bypass Telegram approval.
 
-The initial content library is curated evergreen copy, not live technology news or AI-generated copy. No separate AI provider key is required. An admin can create one-off drafts; drafts need an explicit approve action.
+Configure these Render environment variables before turning on daily post approvals:
+
+- `TELEGRAM_BOT_TOKEN`: token from Telegram's official BotFather for a bot you control.
+- `TELEGRAM_CHAT_ID`: your private chat ID with that bot. Start the bot once before enabling the schedule.
+- `TELEGRAM_ADMIN_USER_ID`: your Telegram numeric user ID. Only this account can approve or reject posts.
+- `TELEGRAM_WEBHOOK_SECRET`: a random 32+ character value using letters, digits, `_` or `-`. The app registers the Telegram webhook on startup and validates its secret header.
+- `TELEGRAM_SITE_URL`: optional; defaults to `https://portfolio-ic6d.onrender.com`.
+
+Keep the bot token and webhook secret only in Render environment settings; never commit or paste them into chat. The Telegram bot API webhook is set to `/webhooks/telegram/instagram` automatically once these values are present.
+
+The initial content library is curated evergreen copy, not live technology news or AI-generated copy. No separate AI provider key is required. One-off content submitted in Social Studio also goes to Telegram for approval.
 
 ## Instagram DMs and comments
 

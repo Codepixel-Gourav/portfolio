@@ -30,7 +30,7 @@ function showStatus(node,message,error=false) { node.textContent=message; node.s
 function renderPosts(posts) {
   const root=document.querySelector('#posts');
   root.replaceChildren();
-  if (!posts?.length) { root.innerHTML='<p class="muted">No posts yet. Turn on publishing to fill the next 7 days, or create a draft.</p>'; return; }
+  if (!posts?.length) { root.innerHTML='<p class="muted">No posts yet. Turn on daily post approvals to create a 7-day schedule.</p>'; return; }
   for (const post of posts) {
     const card=document.createElement('article'); card.className='post-card';
     const img=document.createElement('img'); img.alt='Preview of '+post.title; img.loading='lazy'; img.src='/api/admin/social-card/'+post.id+'.png';
@@ -44,9 +44,10 @@ function renderPosts(posts) {
     body.append(meta,title,caption);
     if (post.failureNote) { const note=document.createElement('p'); note.className='status'; note.textContent=post.failureNote; body.append(note); }
     const actions=document.createElement('div'); actions.className='actions';
-    if (post.status==='DRAFT') actions.append(actionButton('Approve','approve',post.id));
+    if (post.status==='DRAFT') actions.append(actionButton('Send to Telegram for approval','submit-approval',post.id));
+    if (post.status==='PENDING_APPROVAL') { const waiting=document.createElement('span'); waiting.className='badge'; waiting.textContent='Waiting for your Telegram approval'; actions.append(waiting); }
     if (post.status==='FAILED') actions.append(actionButton('Retry after checking Instagram','retry',post.id));
-    if (['DRAFT','APPROVED','FAILED'].includes(post.status)) actions.append(actionButton('Cancel','cancel',post.id,true));
+    if (['DRAFT','PENDING_APPROVAL','APPROVED','FAILED'].includes(post.status)) actions.append(actionButton('Cancel','cancel',post.id,true));
     body.append(actions); card.append(img,body); root.append(card);
   }
 }
@@ -70,8 +71,12 @@ async function loadOverview() {
     : 'Connect the Instagram business account before enabling publishing.';
   const toggle=document.querySelector('#publishing-toggle');
   toggle.checked=overview.publishingEnabled;
-  toggle.disabled=!overview.connected;
+  toggle.disabled=!overview.connected || !overview.telegramApprovalConfigured;
+  document.querySelector('#approval-help').textContent=overview.telegramApprovalConfigured
+    ? 'Each post is sent to your Telegram with Approve and Reject buttons. Nothing publishes without your approval.'
+    : 'Telegram approval is not configured yet. Add the Telegram bot settings in Render before starting.';
   document.querySelector('#queued-count').textContent=overview.queuedCount;
+  document.querySelector('#pending-count').textContent=overview.pendingApprovalCount;
   document.querySelector('#draft-count').textContent=overview.draftCount;
   document.querySelector('#failed-count').textContent=overview.failedCount;
   const webhook=document.querySelector('#webhook-state');
@@ -91,7 +96,7 @@ document.querySelector('#publishing-toggle').addEventListener('change',async eve
   try {
     const result=await api('/api/admin/social/publishing','PUT',{enabled:toggle.checked});
     overview=result;
-    showStatus(actionStatus,toggle.checked?'Publishing enabled. The next 7 days are now queued.':'Publishing paused. Existing queue will not publish.');
+    showStatus(actionStatus,toggle.checked?'Daily post approvals enabled. Each post will wait for Telegram approval.':'Publishing paused. Existing queue will not publish.');
     await loadOverview();
   } catch(e) { toggle.checked=!toggle.checked; showStatus(actionStatus,e.message,true); }
   finally { toggle.disabled=!overview?.connected; }
@@ -102,7 +107,7 @@ document.querySelector('#draft-form').addEventListener('submit',async event=>{
   const fields=Object.fromEntries(new FormData(form));
   fields.scheduledAt=new Date(fields.scheduledAt).toISOString();
   const button=form.querySelector('[type=submit]'); button.disabled=true; showStatus(status,'Saving draft…');
-  try { await api('/api/admin/social/posts','POST',fields); form.reset(); showStatus(status,'Draft saved. Approve it when it is ready.'); await loadOverview(); }
+  try { await api('/api/admin/social/posts','POST',fields); form.reset(); showStatus(status,'Post submitted. It will be sent to Telegram for approval.'); await loadOverview(); }
   catch(e) { showStatus(status,e.message,true); }
   finally { button.disabled=false; }
 });
