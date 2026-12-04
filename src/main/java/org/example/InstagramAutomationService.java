@@ -35,6 +35,7 @@ import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
+import java.util.Arrays;
 import java.util.Base64;
 import java.util.List;
 import java.util.Map;
@@ -313,17 +314,26 @@ public class InstagramAutomationService {
     }
 
     private Account account() {
-        Map<String,Object> row=jdbc.queryForMap("SELECT encrypted_access_token,instagram_accounts FROM meta_instagram_connection WHERE id=1");
+        Map<String, Object> row = jdbc.queryForMap(
+            "SELECT encrypted_access_token, instagram_accounts FROM meta_instagram_connection WHERE id=1");
         try {
-            byte[] all=Base64.getDecoder().decode((String)row.get("encrypted_access_token"));
-            byte[] key=Base64.getDecoder().decode(keyBase64);
-            Cipher c=Cipher.getInstance("AES/GCM/NoPadding");
-            c.init(Cipher.DECRYPT_MODE,new SecretKeySpec(key,"AES"),new GCMParameterSpec(128,java.util.Arrays.copyOfRange(all,0,12)));
-            String token=new String(c.doFinal(java.util.Arrays.copyOfRange(all,12,all.length)),StandardCharsets.UTF_8);
-            List> accounts=mapper.readValue(row.get("instagram_accounts").toString(),new TypeReference<>(){});
-            if(accounts.isEmpty()||!(accounts.getFirst().get("id") instanceof String id)) throw new IllegalStateException("Instagram account missing.");
-            return new Account(token,id);
-        } catch(Exception e) { throw new IllegalStateException("Unable to read encrypted Instagram connection.",e); }
+            byte[] all = Base64.getDecoder().decode((String) row.get("encrypted_access_token"));
+            byte[] key = Base64.getDecoder().decode(keyBase64);
+            Cipher c = Cipher.getInstance("AES/GCM/NoPadding");
+            c.init(Cipher.DECRYPT_MODE, new SecretKeySpec(key, "AES"),
+                new GCMParameterSpec(128, Arrays.copyOfRange(all, 0, 12)));
+            String token = new String(
+                c.doFinal(Arrays.copyOfRange(all, 12, all.length)), StandardCharsets.UTF_8);
+            String rawAccounts = row.get("instagram_accounts") == null ? "[]" : row.get("instagram_accounts").toString();
+            List> accounts = mapper.readValue(
+                rawAccounts, new TypeReference<List>>() {});
+            if (accounts.isEmpty() || !(accounts.getFirst().get("id") instanceof String id)) {
+                throw new IllegalStateException("Instagram account missing.");
+            }
+            return new Account(token, id);
+        } catch (Exception e) {
+            throw new IllegalStateException("Unable to read encrypted Instagram connection.", e);
+        }
     }
 
     private URI graph(String path) { return UriComponentsBuilder.fromUriString("https://graph.facebook.com/"+graphVersion+path).build().toUri(); }
