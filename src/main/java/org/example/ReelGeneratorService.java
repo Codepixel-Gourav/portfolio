@@ -87,19 +87,21 @@ public class ReelGeneratorService {
 
             ReelScript script = createScript(title, heading, subheading, caption);
             String narration = narrationFor(script);
-            Path audioFile = workDirectory.resolve("voiceover.mp3");
+            Path sourceAudioFile = workDirectory.resolve("voiceover-source.wav");
             try {
-                createVoiceover(narration, audioFile, workDirectory);
+                createVoiceover(narration, sourceAudioFile, workDirectory);
             } catch (IOException | RuntimeException e) {
                 LOG.warn("espeak-ng voiceover failed for postId={}; generating a silent audio track. message={}",
                     postId, e.getMessage(), e);
-                createSilentAudio(audioFile, workDirectory);
+                createSilentAudio(sourceAudioFile, workDirectory);
             } catch (InterruptedException e) {
                 interruptedDuringVoiceover = true;
                 LOG.warn("espeak-ng voiceover was interrupted for postId={}; generating a silent audio track. message={}",
                     postId, e.getMessage(), e);
-                createSilentAudio(audioFile, workDirectory);
+                createSilentAudio(sourceAudioFile, workDirectory);
             }
+            Path audioFile = workDirectory.resolve("voiceover.m4a");
+            normalizeAudio(sourceAudioFile, audioFile, workDirectory);
 
             List<Path> slides = new ArrayList<>();
             for (int i = 0; i < script.scenes().size(); i++) {
@@ -118,16 +120,17 @@ public class ReelGeneratorService {
             Path temporaryReel = workDirectory.resolve("reel.mp4");
             String videoFilter = "scale=1080:1920:force_original_aspect_ratio=decrease,"
                 + "pad=1080:1920:(ow-iw)/2:(oh-ih)/2,format=yuv420p";
-            String audioFilter = atempoFilter(audioDuration / videoDuration) + ",apad";
+            String audioFilter = atempoFilter(audioDuration / videoDuration);
             runProcess(List.of(
                 "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
                 "-f", "concat", "-safe", "0", "-i", concatFile.toString(),
                 "-i", audioFile.toString(),
                 "-map", "0:v:0", "-map", "1:a:0",
                 "-vf", videoFilter, "-r", "24",
-                "-c:v", "libx264", "-preset", "ultrafast", "-crf", "28", "-threads", "1",
+                "-c:v", "libx264", "-profile:v", "main",
+                "-preset", "ultrafast", "-crf", "28", "-threads", "1",
                 "-pix_fmt", "yuv420p",
-                "-af", audioFilter, "-c:a", "aac",
+                "-af", audioFilter, "-c:a", "aac", "-b:a", "128k", "-ar", "44100", "-ac", "2",
                 "-t", String.format(Locale.ROOT, "%.3f", videoDuration),
                 "-shortest", "-movflags", "+faststart", temporaryReel.toString()
             ), workDirectory, workDirectory.resolve("ffmpeg.log"), Duration.ofMinutes(3));
@@ -398,7 +401,7 @@ public class ReelGeneratorService {
         runProcess(List.of(
             "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
             "-f", "lavfi", "-i", "anullsrc=r=44100:cl=mono",
-            "-t", "20", "-c:a", "libmp3lame", audioFile.toString()
+            "-t", "20", "-c:a", "pcm_s16le", audioFile.toString()
         ), workDirectory, workDirectory.resolve("silent-audio.log"), Duration.ofMinutes(1));
         if (!Files.isRegularFile(audioFile) || Files.size(audioFile) == 0) {
             throw new IOException("FFmpeg did not create the fallback audio file.");
@@ -407,22 +410,24 @@ public class ReelGeneratorService {
 
     private void createVoiceover(String narration, Path audioFile, Path workDirectory)
             throws IOException, InterruptedException {
-        Path wavFile = workDirectory.resolve("voiceover.wav");
         runProcess(List.of(
-            "espeak-ng", "-v", voice, "-w", wavFile.toString(), narration
+            "espeak-ng", "-v", voice, "-w", audioFile.toString(), narration
         ), workDirectory, workDirectory.resolve("espeak-ng.log"), Duration.ofMinutes(2));
-        if (!Files.isRegularFile(wavFile) || Files.size(wavFile) == 0) {
+        if (!Files.isRegularFile(audioFile) || Files.size(audioFile) == 0) {
             throw new IOException("espeak-ng did not create a WAV audio file.");
         }
+    }
 
+    private void normalizeAudio(Path sourceAudioFile, Path audioFile, Path workDirectory)
+            throws IOException, InterruptedException {
         runProcess(List.of(
             "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
-            "-i", wavFile.toString(), "-vn", "-ac", "1", "-ar", "44100",
-            "-af", "loudnorm=I=-16:TP=-1.5:LRA=11",
-            "-c:a", "libmp3lame", "-q:a", "4", audioFile.toString()
-        ), workDirectory, workDirectory.resolve("voiceover-ffmpeg.log"), Duration.ofMinutes(1));
+            "-i", sourceAudioFile.toString(), "-vn", "-af", "loudnorm=I=-16:TP=-1.5:LRA=11",
+            "-ar", "44100", "-ac", "2", "-c:a", "aac", "-b:a", "128k",
+            audioFile.toString()
+        ), workDirectory, workDirectory.resolve("audio-normalize.log"), Duration.ofMinutes(1));
         if (!Files.isRegularFile(audioFile) || Files.size(audioFile) == 0) {
-            throw new IOException("FFmpeg did not create the normalized voiceover audio file.");
+            throw new IOException("FFmpeg did not create the normalized AAC audio file.");
         }
     }
 
