@@ -1,17 +1,25 @@
 package org.example;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.core.env.Environment;
+import org.springframework.core.io.FileSystemResource;
+import org.springframework.http.HttpEntity;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
+import org.springframework.util.LinkedMultiValueMap;
 import org.springframework.web.client.RestTemplate;
 
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
@@ -54,7 +62,8 @@ public class TelegramApprovalService {
                 sendApprovalNotice(post);
                 automation.markApprovalSent(post.id());
             } catch (Exception e) {
-                LOG.warn("Telegram post approval notice failed; postId={}, exceptionType={}", post.id(), e.getClass().getSimpleName());
+                LOG.warn("Telegram post approval notice failed; postId={}, message={}, cause={}",
+                    post.id(), e.getMessage(), e.getCause(), e);
             }
         }
     }
@@ -92,9 +101,9 @@ public class TelegramApprovalService {
         return !botToken.isBlank() && !chatId.isBlank() && !adminUserId.isBlank() && !webhookSecret.isBlank();
     }
 
-    private void sendApprovalNotice(InstagramAutomationService.ApprovalPost post) {
+    private void sendApprovalNotice(InstagramAutomationService.ApprovalPost post)
+            throws JsonProcessingException {
         boolean reel = "REEL".equalsIgnoreCase(post.mediaType());
-        if (reel) automation.ensureReelGenerated(post.id());
         String caption = "Post approval needed\n" + post.title() + "\nScheduled: " + DISPLAY_TIME.format(post.scheduledAt())
                 + " India time\n\n" + post.caption();
         if (caption.length() > 1000) caption = caption.substring(0, 997) + "…";
@@ -102,15 +111,30 @@ public class TelegramApprovalService {
                 Map.of("text", "Approve & schedule", "callback_data", "post:approve:" + post.id()),
                 Map.of("text", "Reject", "callback_data", "post:reject:" + post.id())));
         Map<String, Object> markup = Map.of("inline_keyboard", buttons);
-        String mediaUrl = reel
-                ? siteUrl + "/api/public/social-reel/" + post.id() + ".mp4"
-                : siteUrl + "/api/public/social-card/" + post.id() + ".png";
-        Map<String, Object> body = Map.of(
+        Map<?, ?> response;
+        if (reel) {
+            Path reelFile = automation.ensureReelGenerated(post.id());
+            if (reelFile == null || !Files.isRegularFile(reelFile)) {
+                throw new IllegalStateException("Generated Reel file is missing for post " + post.id() + ".");
+            }
+            LinkedMultiValueMap<String, Object> body = new LinkedMultiValueMap<>();
+            body.add("chat_id", chatId);
+            body.add("video", new FileSystemResource(reelFile));
+            body.add("caption", caption);
+            body.add("supports_streaming", "true");
+            body.add("reply_markup", mapper.writeValueAsString(markup));
+            HttpHeaders headers = new HttpHeaders();
+            headers.setContentType(MediaType.MULTIPART_FORM_DATA);
+            response = rest.postForObject(api("sendVideo"),
+                new HttpEntity<>(body, headers), Map.class);
+        } else {
+            Map<String, Object> body = Map.of(
                 "chat_id", chatId,
-                reel ? "video" : "photo", mediaUrl,
+                "photo", siteUrl + "/api/public/social-card/" + post.id() + ".png",
                 "caption", caption,
                 "reply_markup", markup);
-        Map<?, ?> response = rest.postForObject(api(reel ? "sendVideo" : "sendPhoto"), body, Map.class);
+            response = rest.postForObject(api("sendPhoto"), body, Map.class);
+        }
         if (response == null || !Boolean.TRUE.equals(response.get("ok"))) throw new IllegalStateException("Telegram did not accept the approval notice.");
     }
 

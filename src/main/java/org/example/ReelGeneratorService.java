@@ -87,12 +87,18 @@ public class ReelGeneratorService {
             ReelScript script = createScript(title, heading, subheading, caption);
             String narration = narrationFor(script);
             Path audioFile = workDirectory.resolve("voiceover.mp3");
-            runProcess(List.of(
-                "edge-tts", "--voice", voice, "--text", narration,
-                "--write-media", audioFile.toString()
-            ), workDirectory, workDirectory.resolve("edge-tts.log"), Duration.ofMinutes(2));
-            if (!Files.isRegularFile(audioFile) || Files.size(audioFile) == 0) {
-                throw new IOException("Edge TTS did not create an audio file.");
+            try {
+                runProcess(List.of(
+                    "edge-tts", "--voice", voice, "--text", narration,
+                    "--write-media", audioFile.toString()
+                ), workDirectory, workDirectory.resolve("edge-tts.log"), Duration.ofMinutes(2));
+                if (!Files.isRegularFile(audioFile) || Files.size(audioFile) == 0) {
+                    throw new IOException("Edge TTS did not create an audio file.");
+                }
+            } catch (IOException e) {
+                LOG.warn("Edge TTS failed for postId={}; generating a silent audio track. message={}",
+                    postId, e.getMessage());
+                createSilentAudio(audioFile, workDirectory);
             }
 
             List<Path> slides = new ArrayList<>();
@@ -131,10 +137,12 @@ public class ReelGeneratorService {
             moveIntoPlace(temporaryReel, reelFile);
             return reelFile;
         } catch (IOException e) {
-            throw new IllegalStateException("Unable to generate Reel for post " + postId + ".", e);
+            throw new IllegalStateException(
+                "Unable to generate Reel for post " + postId + ": " + failureMessage(e), e);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            throw new IllegalStateException("Reel generation was interrupted for post " + postId + ".", e);
+            throw new IllegalStateException(
+                "Reel generation was interrupted for post " + postId + ": " + failureMessage(e), e);
         } finally {
             if (workDirectory != null) deleteTemporaryDirectory(workDirectory);
         }
@@ -382,6 +390,18 @@ public class ReelGeneratorService {
         }
     }
 
+    private void createSilentAudio(Path audioFile, Path workDirectory)
+            throws IOException, InterruptedException {
+        runProcess(List.of(
+            "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+            "-f", "lavfi", "-i", "anullsrc=r=44100:cl=mono",
+            "-t", "20", "-c:a", "libmp3lame", audioFile.toString()
+        ), workDirectory, workDirectory.resolve("silent-audio.log"), Duration.ofMinutes(1));
+        if (!Files.isRegularFile(audioFile) || Files.size(audioFile) == 0) {
+            throw new IOException("FFmpeg did not create the fallback audio file.");
+        }
+    }
+
     private String runProcess(List<String> command, Path workDirectory, Path logFile,
                               Duration timeout) throws IOException, InterruptedException {
         Process process = new ProcessBuilder(command)
@@ -484,6 +504,11 @@ public class ReelGeneratorService {
 
     private String valueOrDefault(String value, String defaultValue) {
         return value == null || value.isBlank() ? defaultValue : value;
+    }
+
+    private String failureMessage(Exception exception) {
+        String message = exception.getMessage();
+        return message == null || message.isBlank() ? exception.getClass().getSimpleName() : message;
     }
 
     private record Scene(String heading, String narration, String subtitle) {}
