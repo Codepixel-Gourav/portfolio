@@ -14,7 +14,7 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends ffmpeg espeak-ng ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
-ENV JAVA_TOOL_OPTIONS="-Djava.awt.headless=true"
+ENV JAVA_TOOL_OPTIONS="-Djava.awt.headless=true -Xmx256m"
 
 RUN groupadd --system app \
     && useradd --system --gid app --home-dir /app --shell /usr/sbin/nologin app

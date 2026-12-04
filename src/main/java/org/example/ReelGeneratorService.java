@@ -107,6 +107,7 @@ public class ReelGeneratorService {
                 renderSlide(slide, script, i);
                 slides.add(slide);
             }
+            System.gc();
 
             double audioDuration = probeDuration(audioFile, workDirectory);
             double videoDuration = Math.max(MIN_DURATION_SECONDS,
@@ -123,8 +124,9 @@ public class ReelGeneratorService {
                 "-f", "concat", "-safe", "0", "-i", concatFile.toString(),
                 "-i", audioFile.toString(),
                 "-map", "0:v:0", "-map", "1:a:0",
-                "-vf", videoFilter, "-r", "30",
-                "-c:v", "libx264", "-pix_fmt", "yuv420p",
+                "-vf", videoFilter, "-r", "15",
+                "-c:v", "libx264", "-preset", "ultrafast", "-crf", "28", "-threads", "1",
+                "-pix_fmt", "yuv420p",
                 "-af", audioFilter, "-c:a", "aac",
                 "-t", String.format(Locale.ROOT, "%.3f", videoDuration),
                 "-shortest", "-movflags", "+faststart", temporaryReel.toString()
