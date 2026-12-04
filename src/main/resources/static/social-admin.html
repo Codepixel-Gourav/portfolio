@@ -71,6 +71,7 @@
           <p class="muted">New posts are sent to Telegram. They publish only after you tap Approve &amp; schedule.</p>
           <form id="draft-form">
             <label>Post title<input name="title" required maxlength="180" placeholder="Example: Webhooks that scale"></label>
+            <label>Post type<select name="mediaType" required><option value="IMAGE" selected>Image</option><option value="REEL">Reel</option></select></label>
             <label>Graphic heading<input name="imageHeading" required maxlength="180" placeholder="WEBHOOKS"></label>
             <label>Graphic subheading<textarea name="imageSubheading" required maxlength="240" rows="3"></textarea></label>
             <label>Caption<textarea name="caption" required maxlength="2200" rows="7"></textarea></label>

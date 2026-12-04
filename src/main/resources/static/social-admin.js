@@ -43,6 +43,8 @@ function renderPosts(posts) {
     const time=new Date(post.scheduledAt);
     meta.textContent=time.toLocaleString([], {dateStyle:'medium',timeStyle:'short'})+' · India time';
     const badge=document.createElement('span'); badge.className='badge '+post.status; badge.textContent=post.status; meta.append(badge);
+    const mediaType=post.mediaType || 'IMAGE';
+    const mediaBadge=document.createElement('span'); mediaBadge.className='badge media-type'; mediaBadge.textContent=mediaType; meta.append(mediaBadge);
     const title=document.createElement('h3'); title.textContent=post.title;
     const caption=document.createElement('p'); caption.className='post-caption'; caption.textContent=post.caption;
     body.append(meta,title,caption);
@@ -115,6 +117,7 @@ document.querySelector('#publishing-toggle').addEventListener('change',async eve
 document.querySelector('#draft-form').addEventListener('submit',async event=>{
   event.preventDefault(); const form=event.currentTarget; const status=document.querySelector('#draft-status');
   const fields=Object.fromEntries(new FormData(form));
+  fields.mediaType=fields.mediaType === 'REEL' ? 'REEL' : 'IMAGE';
   fields.scheduledAt=new Date(fields.scheduledAt).toISOString();
   const button=form.querySelector('[type=submit]'); button.disabled=true; showStatus(status,'Saving draft…');
   try { await api('/api/admin/social/posts','POST',fields); form.reset(); showStatus(status,'Post submitted. It will be sent to Telegram for approval.'); await loadOverview(); }
