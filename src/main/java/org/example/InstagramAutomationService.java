@@ -29,6 +29,7 @@ import java.awt.RenderingHints;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
 import java.net.URI;
+import java.net.URISyntaxException;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -103,23 +104,30 @@ public class InstagramAutomationService {
     }
 
     private String resolvePublicBaseUrl(Environment env) {
-        String candidate = env.getProperty("telegram.site-url", "");
-        if (candidate.isBlank()) {
-            candidate = System.getenv().getOrDefault("RENDER_EXTERNAL_URL", "");
+        String baseUrl = normalizePublicBaseUrl(env.getProperty("telegram.site-url"));
+        if (baseUrl == null) {
+            baseUrl = normalizePublicBaseUrl(System.getenv("RENDER_EXTERNAL_URL"));
         }
-        if (candidate.isBlank() && redirectUri != null && !redirectUri.isBlank()) {
-            try {
-                URI uri = URI.create(redirectUri);
-                if (uri.getScheme() != null && uri.getHost() != null) {
-                    candidate = uri.resolve("/").toString();
-                }
-            } catch (Exception ignored) {
+        if (baseUrl == null) {
+            baseUrl = normalizePublicBaseUrl(redirectUri);
+        }
+        return baseUrl == null ? DEFAULT_SITE_URL : baseUrl;
+    }
+
+    private String normalizePublicBaseUrl(String candidate) {
+        if (candidate == null || candidate.isBlank()) return null;
+        try {
+            URI uri = URI.create(candidate.trim());
+            String host = uri.getHost();
+            int port = uri.getPort();
+            if (!"https".equalsIgnoreCase(uri.getScheme()) || host == null
+                    || uri.getRawUserInfo() != null || port == 0 || port > 65535) {
+                return null;
             }
+            return new URI("https", null, host, port, null, null, null).toASCIIString();
+        } catch (IllegalArgumentException | URISyntaxException e) {
+            return null;
         }
-        if (candidate.isBlank()) {
-            candidate = DEFAULT_SITE_URL;
-        }
-        return candidate.replaceAll("/+$", "");
     }
 
     @Scheduled(fixedDelay = 60000L)
@@ -199,7 +207,7 @@ public class InstagramAutomationService {
     }
 
     public void retry(long id) {
-        if (jdbc.update("UPDATE instagram_posts SET status='APPROVED',failure_note=NULL,scheduled_at=CURRENT_TIMESTAMP + INTERVAL '2 minutes',approval_notified_at=COALESCE(approval_notified_at,CURRENT_TIMESTAMP),updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='FAILED'", id) == 0)
+        if (jdbc.update("UPDATE instagram_posts SET status='APPROVED',failure_note=NULL,scheduled_at=CURRENT_TIMESTAMP + INTERVAL '2 minutes',updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='FAILED'", id) == 0)
             throw new IllegalArgumentException("Only failed posts can be retried.");
     }
 
@@ -221,7 +229,7 @@ public class InstagramAutomationService {
 
     private byte[] renderImage(Card card) {
         String heading = card.heading() == null || card.heading().isBlank() ? "SYSTEMCRAFT" : card.heading();
-        String subheading = card.subheading() == null ? "" : card.subheading();
+        String subheading = card.subheading() == null || card.subheading().isBlank() ? "" : card.subheading();
         BufferedImage image = new BufferedImage(1080,1080,BufferedImage.TYPE_INT_RGB);
         Graphics2D g = image.createGraphics();
         try {
@@ -287,7 +295,7 @@ public class InstagramAutomationService {
             WHERE status='APPROVED' AND approval_notified_at IS NOT NULL AND scheduled_at<=CURRENT_TIMESTAMP ORDER BY scheduled_at LIMIT 1
             """,(r,n)->new Due(r.getLong(1),r.getString(2),r.getString(3),r.getString(4)));
         if(rows.isEmpty()) return;
-        Due post=rows.getFirst();
+        Due post=rows.get(0);
         if(jdbc.update("UPDATE instagram_posts SET status='PUBLISHING',updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='APPROVED'",post.id())==0) return;
         try {
             Account account=account();
@@ -324,10 +332,14 @@ public class InstagramAutomationService {
                 new GCMParameterSpec(128, Arrays.copyOfRange(all, 0, 12)));
             String token = new String(
                 c.doFinal(Arrays.copyOfRange(all, 12, all.length)), StandardCharsets.UTF_8);
-            String rawAccounts = row.get("instagram_accounts") == null ? "[]" : row.get("instagram_accounts").toString();
-            List> accounts = mapper.readValue(
-                rawAccounts, new TypeReference<List>>() {});
-            if (accounts.isEmpty() || !(accounts.getFirst().get("id") instanceof String id)) {
+            Object rawObj = row.get("instagram_accounts");
+            String rawAccounts = rawObj == null ? "" : rawObj.toString();
+            if (rawAccounts.isBlank()) rawAccounts = "[]";
+            List<Map<String, Object>> accounts =
+                mapper.readValue(rawAccounts, new TypeReference<List<Map<String, Object>>>() {});
+            Map<String, Object> firstAccount = accounts == null || accounts.isEmpty() ? null : accounts.get(0);
+            Object accountId = firstAccount == null ? null : firstAccount.get("id");
+            if (!(accountId instanceof String id) || id.isBlank()) {
                 throw new IllegalStateException("Instagram account missing.");
             }
             return new Account(token, id);
