@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.core.env.Environment;
+import org.springframework.dao.support.DataAccessUtils;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
@@ -43,6 +44,7 @@ public class InstagramAutomationService {
     private static final Logger LOG = LoggerFactory.getLogger(InstagramAutomationService.class);
     private static final ZoneId INDIA = ZoneId.of("Asia/Kolkata");
     private static final DateTimeFormatter DATE_KEY = DateTimeFormatter.BASIC_ISO_DATE;
+    private static final String DEFAULT_SITE_URL = "https://portfolio-ic6d.onrender.com";
     private static final List<Idea> IDEAS = List.of(
         new Idea("Design APIs around stable contracts", "API DESIGN", "Clear contracts make integrations easier to build and safer to change.", "Define request, response and error shapes before implementation. Stable contracts help teams ship independently."),
         new Idea("Treat webhooks as an event stream", "WEBHOOKS", "Verify signatures, acknowledge quickly, process events asynchronously.", "Store event ids and process webhooks in a queue. Retries then become safe, and slow work does not block the provider."),
@@ -79,6 +81,7 @@ public class InstagramAutomationService {
     private final String graphVersion;
     private final String keyBase64;
     private final String redirectUri;
+    private final String publicBaseUrl;
     private final boolean webhookConfigured;
     private final boolean telegramApprovalConfigured;
 
@@ -89,12 +92,33 @@ public class InstagramAutomationService {
         this.graphVersion = env.getProperty("meta.graph-version", "v27.0");
         this.keyBase64 = env.getProperty("meta.token-encryption-key", "");
         this.redirectUri = env.getProperty("meta.redirect-uri", "");
+        this.publicBaseUrl = resolvePublicBaseUrl(env);
         this.webhookConfigured = !env.getProperty("meta.webhook-verify-token", "").isBlank()
                 && !env.getProperty("meta.app-secret", "").isBlank();
         this.telegramApprovalConfigured = !env.getProperty("telegram.bot-token", "").isBlank()
                 && !env.getProperty("telegram.chat-id", "").isBlank()
                 && !env.getProperty("telegram.admin-user-id", "").isBlank()
                 && !env.getProperty("telegram.webhook-secret", "").isBlank();
+    }
+
+    private String resolvePublicBaseUrl(Environment env) {
+        String candidate = env.getProperty("telegram.site-url", "");
+        if (candidate.isBlank()) {
+            candidate = System.getenv().getOrDefault("RENDER_EXTERNAL_URL", "");
+        }
+        if (candidate.isBlank() && redirectUri != null && !redirectUri.isBlank()) {
+            try {
+                URI uri = URI.create(redirectUri);
+                if (uri.getScheme() != null && uri.getHost() != null) {
+                    candidate = uri.resolve("/").toString();
+                }
+            } catch (Exception ignored) {
+            }
+        }
+        if (candidate.isBlank()) {
+            candidate = DEFAULT_SITE_URL;
+        }
+        return candidate.replaceAll("/+$", "");
     }
 
     @Scheduled(fixedDelay = 60000L)
@@ -174,27 +198,33 @@ public class InstagramAutomationService {
     }
 
     public void retry(long id) {
-        if (jdbc.update("UPDATE instagram_posts SET status='PENDING_APPROVAL',failure_note=NULL,scheduled_at=CURRENT_TIMESTAMP + INTERVAL '1 hour',approval_notified_at=NULL,updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='FAILED'", id) == 0)
-            throw new IllegalArgumentException("Only failed posts can be resubmitted for approval.");
+        if (jdbc.update("UPDATE instagram_posts SET status='APPROVED',failure_note=NULL,scheduled_at=CURRENT_TIMESTAMP + INTERVAL '2 minutes',approval_notified_at=COALESCE(approval_notified_at,CURRENT_TIMESTAMP),updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='FAILED'", id) == 0)
+            throw new IllegalArgumentException("Only failed posts can be retried.");
     }
 
     public byte[] image(long id) {
-        Card card = jdbc.queryForObject("SELECT image_heading,image_subheading FROM instagram_posts WHERE id=?",
-            (r,n) -> new Card(r.getString(1),r.getString(2)), id);
+        Card card = DataAccessUtils.singleResult(jdbc.query(
+            "SELECT image_heading,image_subheading FROM instagram_posts WHERE id=?",
+            (r,n) -> new Card(r.getString(1),r.getString(2)), id));
+        if (card == null) return null;
         return renderImage(card);
     }
 
     public byte[] publicImage(long id) {
-        Card card = jdbc.queryForObject("SELECT image_heading,image_subheading FROM instagram_posts WHERE id=? AND status IN ('PENDING_APPROVAL','APPROVED','PUBLISHING','PUBLISHED')",
-            (r,n) -> new Card(r.getString(1),r.getString(2)), id);
+        Card card = DataAccessUtils.singleResult(jdbc.query(
+            "SELECT image_heading,image_subheading FROM instagram_posts WHERE id=? AND status IN ('PENDING_APPROVAL','APPROVED','PUBLISHING','PUBLISHED','FAILED')",
+            (r,n) -> new Card(r.getString(1),r.getString(2)), id));
+        if (card == null) return null;
         return renderImage(card);
     }
 
     private byte[] renderImage(Card card) {
+        String heading = card.heading() == null || card.heading().isBlank() ? "SYSTEMCRAFT" : card.heading();
+        String subheading = card.subheading() == null ? "" : card.subheading();
         BufferedImage image = new BufferedImage(1080,1080,BufferedImage.TYPE_INT_RGB);
         Graphics2D g = image.createGraphics();
         try {
-            int hue = Math.floorMod(card.heading().hashCode(), 360);
+            int hue = Math.floorMod(heading.hashCode(), 360);
             Color accent = Color.getHSBColor(((hue+42)%360)/360f,.82f,.8f);
             g.setPaint(new GradientPaint(0,0,Color.getHSBColor(hue/360f,.68f,.23f),1080,1080,new Color(12,16,30)));
             g.fillRect(0,0,1080,1080);
@@ -203,9 +233,9 @@ public class InstagramAutomationService {
             g.setFont(new Font("SansSerif",Font.BOLD,28)); g.setColor(new Color(220,227,240));
             g.drawString("SYSTEMCRAFT  /  ENGINEERING NOTES",126,160);
             g.setFont(new Font("SansSerif",Font.BOLD,74)); g.setColor(Color.WHITE);
-            drawWrapped(g,card.heading(),126,365,830,90);
+            drawWrapped(g,heading,126,365,830,90);
             g.setFont(new Font("SansSerif",Font.PLAIN,36)); g.setColor(new Color(205,215,232));
-            drawWrapped(g,card.subheading(),126,625,830,54);
+            drawWrapped(g,subheading,126,625,830,54);
             g.setFont(new Font("SansSerif",Font.BOLD,28)); g.setColor(accent);
             g.drawString("SOFTWARE  •  AUTOMATION  •  SYSTEMS",126,915);
             g.setFont(new Font("SansSerif",Font.PLAIN,24)); g.setColor(Color.WHITE);
@@ -216,6 +246,7 @@ public class InstagramAutomationService {
     }
 
     private void drawWrapped(Graphics2D g,String value,int x,int y,int width,int lineHeight) {
+        if (value == null || value.isBlank()) return;
         StringBuilder line=new StringBuilder();
         for(String word:value.split("\\s+")) {
             String next=line.isEmpty()?word:line+" "+word;
@@ -259,9 +290,10 @@ public class InstagramAutomationService {
         if(jdbc.update("UPDATE instagram_posts SET status='PUBLISHING',updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='APPROVED'",post.id())==0) return;
         try {
             Account account=account();
-            String base=URI.create(redirectUri).resolve("/").toString().replaceAll("/$","");
+            String imageUrl = publicBaseUrl + "/api/public/social-card/" + post.id() + ".png";
+            LOG.info("Publishing Instagram post; postId={}, imageUrl={}", post.id(), imageUrl);
             MultiValueMap<String,String> media=new LinkedMultiValueMap<>();
-            media.add("image_url",base+"/api/public/social-card/"+post.id()+".png");
+            media.add("image_url",imageUrl);
             media.add("caption",post.caption());
             media.add("access_token",account.token());
             Map<?,?> created=rest.postForObject(graph("/"+account.igId()+"/media"),new HttpEntity<>(media,headers()),Map.class);
@@ -288,7 +320,7 @@ public class InstagramAutomationService {
             Cipher c=Cipher.getInstance("AES/GCM/NoPadding");
             c.init(Cipher.DECRYPT_MODE,new SecretKeySpec(key,"AES"),new GCMParameterSpec(128,java.util.Arrays.copyOfRange(all,0,12)));
             String token=new String(c.doFinal(java.util.Arrays.copyOfRange(all,12,all.length)),StandardCharsets.UTF_8);
-            List<Map<String,Object>> accounts=mapper.readValue(row.get("instagram_accounts").toString(),new TypeReference<>(){});
+            List> accounts=mapper.readValue(row.get("instagram_accounts").toString(),new TypeReference<>(){});
             if(accounts.isEmpty()||!(accounts.getFirst().get("id") instanceof String id)) throw new IllegalStateException("Instagram account missing.");
             return new Account(token,id);
         } catch(Exception e) { throw new IllegalStateException("Unable to read encrypted Instagram connection.",e); }
@@ -309,6 +341,3 @@ public class InstagramAutomationService {
     private record Due(long id,String heading,String subheading,String caption) {}
     private record Account(String token,String igId) {}
 }
-
-
-
