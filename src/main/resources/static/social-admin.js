@@ -25,7 +25,11 @@ async function api(path, method='GET', body) {
   return data;
 }
 
-function showStatus(node,message,error=false) { node.textContent=message; node.style.color=error?'#ff8497':''; }
+function showStatus(node,message,error=false) {
+  if (!node) return;
+  node.textContent=message;
+  node.style.color=error?'#ff8497':'';
+}
 
 function renderPosts(posts) {
   const root=document.querySelector('#posts');
@@ -65,22 +69,28 @@ function actionButton(label,action,id,danger=false) {
 async function loadOverview() {
   overview=await api('/api/admin/social/overview');
   const state=document.querySelector('#connection-state');
-  state.textContent=overview.connected ? 'Connected · @'+(overview.instagramUsername || 'Instagram account') : 'Not connected';
-  document.querySelector('#connection-help').textContent=overview.connected
+  if (state) state.textContent=overview.connected ? 'Connected · @'+(overview.instagramUsername || 'Instagram account') : 'Not connected';
+  const connectionHelp=document.querySelector('#connection-help');
+  if (connectionHelp) connectionHelp.textContent=overview.connected
     ? 'The access token is stored encrypted on the server.'
     : 'Connect the Instagram business account before enabling publishing.';
   const toggle=document.querySelector('#publishing-toggle');
   toggle.checked=overview.publishingEnabled;
   toggle.disabled=!overview.connected || !overview.telegramApprovalConfigured;
-  document.querySelector('#approval-help').textContent=overview.telegramApprovalConfigured
+  const approvalHelp=document.querySelector('#approval-help');
+  if (approvalHelp) approvalHelp.textContent=overview.telegramApprovalConfigured
     ? 'Each post is sent to your Telegram with Approve and Reject buttons. Nothing publishes without your approval.'
     : 'Telegram approval is not configured yet. Add the Telegram bot settings in Render before starting.';
-  document.querySelector('#queued-count').textContent=overview.queuedCount;
-  document.querySelector('#pending-count').textContent=overview.pendingApprovalCount;
-  document.querySelector('#draft-count').textContent=overview.draftCount;
-  document.querySelector('#failed-count').textContent=overview.failedCount;
+  const queuedCount=document.querySelector('#queued-count');
+  if (queuedCount) queuedCount.textContent=overview.queuedCount;
+  const pendingCount=document.querySelector('#pending-count');
+  if (pendingCount) pendingCount.textContent=overview.pendingApprovalCount;
+  const draftCount=document.querySelector('#draft-count');
+  if (draftCount) draftCount.textContent=overview.draftCount;
+  const failedCount=document.querySelector('#failed-count');
+  if (failedCount) failedCount.textContent=overview.failedCount;
   const webhook=document.querySelector('#webhook-state');
-  webhook.textContent=overview.webhookConfigured ? 'Webhook secrets are set. Subscribe the app to messages and comments in Meta to enable replies.' : 'Not active: set META_WEBHOOK_VERIFY_TOKEN and META_APP_SECRET in Render, then subscribe the callback in Meta.';
+  if (webhook) webhook.textContent=overview.webhookConfigured ? 'Webhook secrets are set. Subscribe the app to messages and comments in Meta to enable replies.' : 'Not active: set META_WEBHOOK_VERIFY_TOKEN and META_APP_SECRET in Render, then subscribe the callback in Meta.';
   renderPosts(overview.posts);
 }
 
