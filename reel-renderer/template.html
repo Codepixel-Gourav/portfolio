@@ -3,17 +3,20 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=1080, initial-scale=1">
-  <title>SystemCraft Motion Reel</title>
+  <title>SystemCraft Reel Studio</title>
   <style>
     :root {
-      color-scheme: light;
-      --paper: #F6F5F0;
-      --ink: #14161A;
-      --muted: #73756F;
-      --surface: rgba(255, 255, 255, .76);
-      --line: rgba(20, 22, 26, .12);
-      --accent: #FF6B35;
+      color-scheme: dark;
+      --paper: #10131b;
+      --ink: #f7f5f0;
+      --muted: #b7bdc8;
+      --surface: rgba(26, 31, 43, .88);
+      --line: rgba(247, 245, 240, .16);
+      --accent: #ff7653;
+      --accent-soft: rgba(255, 118, 83, .16);
       --progress: 0;
+      --drift-x: 0px;
+      --drift-y: 0px;
       font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
     }
 
@@ -30,26 +33,45 @@
 
     body {
       position: relative;
-      padding: 92px 84px 76px;
+      padding: 60px 72px 50px;
       background-image:
-        linear-gradient(rgba(20, 22, 26, .035) 1px, transparent 1px),
-        linear-gradient(90deg, rgba(20, 22, 26, .035) 1px, transparent 1px),
-        radial-gradient(ellipse at 82% 14%, rgba(255, 107, 53, .13), transparent 34%);
-      background-size: 44px 44px, 44px 44px, auto;
-      transition: background-color .35s ease, color .35s ease;
+        linear-gradient(rgba(247, 245, 240, .035) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(247, 245, 240, .035) 1px, transparent 1px),
+        radial-gradient(ellipse at 82% 17%, var(--accent-soft), transparent 38%);
+      background-size: 46px 46px, 46px 46px, auto;
+      background-position: var(--drift-x) var(--drift-y), var(--drift-x) var(--drift-y), center;
     }
 
-    body.dark {
-      color-scheme: dark;
-      --paper: #14161A;
-      --ink: #F6F5F0;
-      --muted: #A0A29F;
-      --surface: rgba(35, 38, 43, .88);
-      --line: rgba(246, 245, 240, .14);
-      background-image:
-        linear-gradient(rgba(246, 245, 240, .035) 1px, transparent 1px),
-        linear-gradient(90deg, rgba(246, 245, 240, .035) 1px, transparent 1px),
-        radial-gradient(ellipse at 82% 14%, rgba(255, 107, 53, .18), transparent 34%);
+    body.tone-warm {
+      --paper: #211613;
+      --surface: rgba(48, 32, 27, .9);
+      --line: rgba(255, 224, 207, .2);
+      --accent: #ff8059;
+      --accent-soft: rgba(255, 128, 89, .18);
+    }
+
+    body.tone-cool {
+      --paper: #111a24;
+      --surface: rgba(25, 39, 53, .9);
+      --line: rgba(208, 229, 248, .2);
+      --accent: #68c9ff;
+      --accent-soft: rgba(104, 201, 255, .18);
+    }
+
+    body.tone-dark {
+      --paper: #0c0e13;
+      --surface: rgba(24, 27, 35, .92);
+      --line: rgba(235, 239, 248, .17);
+      --accent: #b29bff;
+      --accent-soft: rgba(178, 155, 255, .18);
+    }
+
+    body.tone-bright {
+      --paper: #151a16;
+      --surface: rgba(31, 42, 34, .9);
+      --line: rgba(224, 244, 224, .2);
+      --accent: #a7ef89;
+      --accent-soft: rgba(167, 239, 137, .17);
     }
 
     .topbar, .footer {
@@ -57,305 +79,354 @@
       align-items: center;
       justify-content: space-between;
       position: relative;
-      z-index: 2;
+      z-index: 3;
     }
+
+    .topbar { height: 58px; }
 
     .brand {
       display: flex;
       align-items: center;
-      gap: 17px;
-      font-size: 25px;
+      gap: 16px;
+      font-size: 23px;
       font-weight: 850;
-      letter-spacing: .13em;
+      letter-spacing: .14em;
     }
 
     .brand-mark {
-      width: 36px;
-      height: 36px;
+      width: 38px;
+      height: 38px;
       display: grid;
       place-items: center;
-      border-radius: 12px;
+      border-radius: 13px;
       background: var(--accent);
-      color: #fff;
+      color: #10131b;
       font-size: 19px;
       letter-spacing: 0;
     }
 
-    .counter {
-      padding: 13px 20px;
-      border: 1px solid var(--line);
-      border-radius: 99px;
-      background: var(--surface);
+    .topic-label {
+      max-width: 470px;
+      overflow: hidden;
       color: var(--muted);
-      font-size: 20px;
+      font-size: 18px;
+      font-weight: 650;
+      text-align: right;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .progress-track {
+      position: absolute;
+      z-index: 5;
+      top: 139px;
+      left: 72px;
+      right: 72px;
+      height: 5px;
+      overflow: hidden;
+      border-radius: 99px;
+      background: var(--line);
+    }
+
+    .progress-bar {
+      width: 100%;
+      height: 100%;
+      border-radius: inherit;
+      background: var(--accent);
+      transform: scaleX(var(--progress));
+      transform-origin: left center;
+    }
+
+    .scene-counter {
+      position: absolute;
+      top: 166px;
+      right: 72px;
+      z-index: 3;
+      color: var(--muted);
+      font-size: 19px;
       font-weight: 750;
-      letter-spacing: .08em;
+      letter-spacing: .1em;
+      font-variant-numeric: tabular-nums;
     }
 
     #scene {
-      height: 1470px;
-      display: flex;
-      flex-direction: column;
-      justify-content: center;
-      position: relative;
-      z-index: 1;
+      position: absolute;
+      top: 205px;
+      right: 72px;
+      bottom: 370px;
+      left: 72px;
+      display: grid;
+      place-items: center;
+      overflow: hidden;
+      isolation: isolate;
+    }
+
+    #scene::before {
+      content: "";
+      position: absolute;
+      z-index: -1;
+      inset: 9% 4%;
+      border: 1px solid var(--line);
+      border-radius: 48% 52% 42% 58% / 48% 42% 58% 52%;
+      opacity: .6;
+      transform: translate(var(--drift-x), calc(var(--drift-y) * -1)) rotate(-9deg);
     }
 
     .scene-content {
-      opacity: var(--opacity);
-      transform: translateY(var(--offset)) scale(var(--scale));
+      width: 100%;
+      max-width: 936px;
+      transform: translate3d(0, var(--offset, 0), 0) scale(var(--scale, 1)) scale(var(--fit-scale, 1));
       transform-origin: center;
+      opacity: var(--opacity, 1);
+      will-change: transform, opacity;
     }
 
-    .eyebrow {
-      margin-bottom: 28px;
+    .scene-kicker {
+      margin-bottom: 22px;
       color: var(--accent);
-      font-size: 22px;
+      font-size: 20px;
       font-weight: 850;
-      letter-spacing: .18em;
+      letter-spacing: .2em;
       text-transform: uppercase;
     }
 
     h1 {
       max-width: 900px;
       margin: 0;
-      font-size: 88px;
-      line-height: 1.03;
+      font-size: 82px;
+      line-height: 1.02;
       letter-spacing: -.055em;
       font-weight: 850;
+      overflow-wrap: anywhere;
+      text-wrap: balance;
     }
 
-    .body-copy {
-      max-width: 860px;
-      margin: 34px 0 0;
-      color: var(--muted);
-      font-size: 34px;
-      line-height: 1.42;
-      letter-spacing: -.015em;
-    }
-
-    .hero-card, .panel, .query-card, .compare-card, .mockup-card, .insight-card {
-      margin-top: 70px;
-      padding: 42px;
-      border: 1px solid var(--line);
-      border-radius: 34px;
-      background: var(--surface);
-      box-shadow: 0 30px 90px rgba(0, 0, 0, .08);
-    }
-
-    .hero-card {
-      min-height: 390px;
-      display: flex;
-      flex-direction: column;
-      justify-content: space-between;
+    .visual {
+      position: relative;
+      margin-top: 40px;
+      padding: 36px;
       overflow: hidden;
-      position: relative;
-    }
-
-    .hero-card:after {
-      content: "";
-      position: absolute;
-      right: -85px;
-      bottom: -180px;
-      width: 430px;
-      height: 430px;
-      border: 1px solid rgba(255, 107, 53, .42);
-      border-radius: 50%;
-      box-shadow: 0 0 0 32px rgba(255, 107, 53, .05), 0 0 0 68px rgba(255, 107, 53, .035);
-    }
-
-    .hero-line {
-      width: 94px;
-      height: 8px;
-      border-radius: 9px;
-      background: var(--accent);
-    }
-
-    .hero-card strong {
-      max-width: 720px;
-      font-size: 42px;
-      line-height: 1.2;
-      letter-spacing: -.035em;
-    }
-
-    .query-window {
-      height: 86px;
-      display: flex;
-      align-items: center;
-      gap: 20px;
-      padding: 0 26px;
-      border-radius: 22px;
-      background: var(--paper);
       border: 1px solid var(--line);
-      color: var(--muted);
-      font-size: 25px;
+      border-radius: 32px;
+      background:
+        linear-gradient(145deg, rgba(255,255,255,.035), transparent 55%),
+        var(--surface);
+      box-shadow: 0 32px 90px rgba(0, 0, 0, .28);
     }
 
-    .query-dot {
-      width: 18px;
-      height: 18px;
-      border: 3px solid var(--accent);
-      border-radius: 50%;
-      position: relative;
-    }
-
-    .query-dot:after {
+    .visual::after {
       content: "";
-      width: 9px;
-      height: 3px;
       position: absolute;
-      right: -7px;
-      bottom: -4px;
-      transform: rotate(45deg);
-      background: var(--accent);
+      top: -110px;
+      right: -100px;
+      width: 300px;
+      height: 300px;
+      border: 1px solid var(--accent-soft);
+      border-radius: 50%;
+      box-shadow: 0 0 0 24px rgba(255,255,255,.018), 0 0 0 54px rgba(255,255,255,.012);
+      pointer-events: none;
     }
 
-    .result-list { margin-top: 24px; display: grid; gap: 14px; }
-    .result-row {
-      min-height: 82px;
-      display: flex;
-      align-items: center;
-      gap: 20px;
-      padding: 17px 20px;
-      border-radius: 18px;
-      background: var(--paper);
-      color: var(--ink);
-      font-size: 22px;
-      font-weight: 670;
-    }
-    .result-index { color: var(--accent); font-variant-numeric: tabular-nums; }
-
-    .card-grid {
+    .point-list {
       display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 18px;
-      margin-top: 36px;
+      gap: 16px;
+      position: relative;
+      z-index: 1;
     }
 
-    .mini-card {
-      min-height: 215px;
-      padding: 27px;
+    .point {
+      min-width: 0;
+      padding: 22px 24px;
       border: 1px solid var(--line);
-      border-radius: 24px;
-      background: var(--paper);
+      border-radius: 20px;
+      background: rgba(0, 0, 0, .13);
+      color: var(--ink);
+      font-size: 29px;
+      font-weight: 680;
+      line-height: 1.25;
+      overflow-wrap: anywhere;
+      text-wrap: pretty;
     }
 
-    .mini-number {
-      width: 42px;
-      height: 42px;
+    .layout-hook { min-height: 360px; display: flex; flex-direction: column; justify-content: space-between; }
+    .hook-orbit {
+      position: absolute;
+      right: 42px;
+      bottom: 36px;
+      width: 185px;
+      height: 185px;
+      border: 2px solid var(--accent);
+      border-radius: 50%;
+      opacity: .48;
+      box-shadow: 0 0 0 22px var(--accent-soft), 0 0 0 50px rgba(255,255,255,.025);
+      transform: translate(var(--orbit-x, 0), var(--orbit-y, 0));
+    }
+    .hook-copy { position: relative; z-index: 1; max-width: 680px; color: var(--muted); font-size: 33px; line-height: 1.35; }
+
+    .layout-stat { display: grid; grid-template-columns: 1fr 175px; align-items: center; gap: 20px; min-height: 320px; }
+    .signal-word {
+      position: relative;
+      z-index: 1;
+      color: var(--accent);
+      font-size: 58px;
+      font-weight: 850;
+      line-height: 1.08;
+      letter-spacing: -.04em;
+      overflow-wrap: anywhere;
+    }
+    .signal-mark {
+      width: 140px;
+      height: 140px;
       display: grid;
       place-items: center;
-      margin-bottom: 22px;
-      border-radius: 14px;
-      background: rgba(255, 107, 53, .14);
+      border: 2px solid var(--accent);
+      border-radius: 42% 58% 51% 49% / 48% 42% 58% 52%;
       color: var(--accent);
-      font-size: 19px;
+      font-size: 50px;
       font-weight: 850;
+      transform: rotate(-10deg);
+    }
+    .signal-mark span { transform: rotate(10deg); }
+
+    .layout-compare { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+    .compare-panel {
+      position: relative;
+      z-index: 1;
+      min-width: 0;
+      min-height: 260px;
+      padding: 26px;
+      border: 1px solid var(--line);
+      border-radius: 22px;
+      background: rgba(0, 0, 0, .14);
+    }
+    .compare-panel:last-child { border-color: var(--accent); background: var(--accent-soft); }
+    .compare-label { display: block; margin-bottom: 20px; color: var(--accent); font-size: 16px; font-weight: 850; letter-spacing: .16em; }
+    .compare-panel strong { display: block; font-size: 30px; line-height: 1.2; overflow-wrap: anywhere; }
+
+    .layout-steps { display: grid; gap: 15px; }
+    .step-row { display: grid; grid-template-columns: 62px 1fr; align-items: center; gap: 18px; min-height: 88px; }
+    .step-number {
+      width: 56px;
+      height: 56px;
+      display: grid;
+      place-items: center;
+      border-radius: 18px;
+      background: var(--accent);
+      color: #10131b;
+      font-size: 22px;
+      font-weight: 900;
     }
 
-    .mini-card h3 { margin: 0; font-size: 27px; letter-spacing: -.025em; }
-    .mini-card p { margin: 12px 0 0; color: var(--muted); font-size: 20px; line-height: 1.35; }
+    .layout-showcase { min-height: 365px; }
+    .showcase-window { position: relative; z-index: 1; padding: 25px; border: 1px solid var(--line); border-radius: 22px; background: rgba(0,0,0,.2); }
+    .window-bar { display: flex; gap: 9px; margin-bottom: 23px; }
+    .window-bar i { width: 12px; height: 12px; border-radius: 50%; background: var(--accent); opacity: .85; }
+    .showcase-title { margin-bottom: 20px; color: var(--accent); font-size: 34px; font-weight: 800; line-height: 1.18; overflow-wrap: anywhere; }
+    .showcase-lines { display: grid; gap: 12px; }
+    .showcase-line { height: 17px; max-width: 92%; border-radius: 20px; background: var(--line); }
+    .showcase-line:nth-child(2) { max-width: 76%; }
+    .showcase-line:nth-child(3) { max-width: 84%; }
+    .showcase-caption { margin-top: 20px; color: var(--muted); font-size: 22px; line-height: 1.3; overflow-wrap: anywhere; }
 
-    .compare-columns { display: grid; grid-template-columns: 1fr 1fr; gap: 17px; margin-top: 30px; }
-    .compare-side { padding: 30px; border-radius: 23px; background: var(--paper); min-height: 210px; }
-    .compare-side.after { background: var(--accent); color: #fff; }
-    .compare-label { display: block; margin-bottom: 23px; color: var(--muted); font-size: 17px; font-weight: 850; letter-spacing: .14em; }
-    .compare-side.after .compare-label { color: rgba(255,255,255,.77); }
-    .compare-side strong { font-size: 31px; line-height: 1.15; letter-spacing: -.03em; }
-    .competitor { margin-top: 17px; color: var(--muted); font-size: 19px; }
+    .layout-callout { min-height: 320px; display: flex; flex-direction: column; justify-content: center; }
+    .quote-mark { position: relative; z-index: 1; color: var(--accent); font-size: 86px; font-weight: 900; line-height: .65; }
+    .quote-copy { position: relative; z-index: 1; max-width: 790px; font-size: 43px; font-weight: 780; line-height: 1.18; letter-spacing: -.035em; overflow-wrap: anywhere; }
 
-    .device-row { display: flex; align-items: end; gap: 38px; margin-top: 36px; }
-    .desktop {
-      flex: 1;
-      height: 360px;
-      overflow: hidden;
-      border: 10px solid var(--ink);
-      border-radius: 25px;
-      background: var(--paper);
-    }
-    .desktop-top { height: 45px; display: flex; align-items: center; gap: 8px; padding: 0 15px; background: var(--ink); }
-    .desktop-top i { width: 9px; height: 9px; border-radius: 50%; background: var(--accent); }
-    .desktop-main { display: grid; grid-template-columns: 80px 1fr; height: 305px; }
-    .desktop-nav { border-right: 1px solid var(--line); padding: 20px 14px; }
-    .desktop-nav b { display: block; height: 9px; margin: 0 0 18px; border-radius: 8px; background: var(--line); }
-    .desktop-content { padding: 20px; color: var(--ink); }
-    .desktop-title { font-size: 19px; font-weight: 800; }
-    .desktop-blocks { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 17px; }
-    .desktop-blocks i { height: 85px; border-radius: 12px; background: rgba(255,107,53,.13); }
-    .phone {
-      width: 190px;
-      height: 330px;
-      flex: 0 0 auto;
-      padding: 12px;
-      border: 8px solid var(--ink);
-      border-radius: 34px;
-      background: var(--paper);
-      color: var(--ink);
-    }
-    .phone-notch { width: 65px; height: 9px; margin: 0 auto 23px; border-radius: 8px; background: var(--ink); }
-    .phone-label { font-size: 16px; font-weight: 800; }
-    .phone-task { margin-top: 15px; padding: 12px; border-radius: 12px; background: rgba(255,107,53,.13); font-size: 14px; line-height: 1.35; }
-
-    .flow-list { display: grid; gap: 17px; margin-top: 34px; }
-    .flow-step { display: flex; align-items: center; gap: 22px; min-height: 92px; padding: 20px 24px; border: 1px solid var(--line); border-radius: 22px; background: var(--surface); }
-    .flow-step b { width: 46px; height: 46px; display: grid; place-items: center; border-radius: 50%; background: var(--accent); color: white; font-size: 20px; }
-    .flow-step span { font-size: 25px; font-weight: 700; }
-
-    .insight-card {
-      min-height: 390px;
+    .layout-cta {
+      min-height: 360px;
       display: flex;
       flex-direction: column;
       justify-content: space-between;
-      border-left: 9px solid var(--accent);
+      background:
+        radial-gradient(circle at 90% 15%, rgba(255,255,255,.2), transparent 34%),
+        var(--accent);
+      color: #10131b;
     }
-    .insight-mark { color: var(--accent); font-size: 76px; line-height: .8; font-weight: 900; }
-    .insight-card strong { max-width: 730px; font-size: 42px; line-height: 1.16; letter-spacing: -.04em; }
+    .layout-cta::after { border-color: rgba(16, 19, 27, .25); box-shadow: 0 0 0 24px rgba(16,19,27,.05), 0 0 0 54px rgba(16,19,27,.035); }
+    .cta-eyebrow { position: relative; z-index: 1; font-size: 18px; font-weight: 850; letter-spacing: .17em; }
+    .cta-headline { position: relative; z-index: 1; max-width: 730px; font-size: 50px; font-weight: 850; line-height: 1.12; letter-spacing: -.04em; overflow-wrap: anywhere; }
+    .cta-point { position: relative; z-index: 1; max-width: 720px; font-size: 26px; font-weight: 650; line-height: 1.3; overflow-wrap: anywhere; }
 
-    .cta-card {
-      margin-top: 54px;
-      padding: 48px;
-      border-radius: 36px;
-      background: var(--accent);
-      color: #fff;
-      box-shadow: 0 28px 80px rgba(255, 107, 53, .24);
+    .caption-stage {
+      position: absolute;
+      z-index: 4;
+      right: 72px;
+      bottom: 126px;
+      left: 72px;
+      min-height: 150px;
+      max-height: 220px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px 28px;
+      border: 1px solid rgba(255,255,255,.19);
+      border-radius: 26px;
+      background: rgba(7, 9, 14, .88);
+      box-shadow: 0 20px 65px rgba(0,0,0,.3);
     }
-    .cta-card .eyebrow { margin-bottom: 22px; color: rgba(255, 255, 255, .78); }
-    .cta-card strong { display: block; max-width: 760px; font-size: 43px; line-height: 1.16; letter-spacing: -.04em; }
-    .cta-handle { margin-top: 38px; font-size: 27px; font-weight: 800; letter-spacing: .04em; }
+
+    .caption-words {
+      max-width: 920px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: center;
+      gap: 5px 10px;
+      color: #fff;
+      font-size: 40px;
+      font-weight: 850;
+      line-height: 1.18;
+      letter-spacing: -.025em;
+      text-align: center;
+      overflow-wrap: anywhere;
+    }
+
+    .caption-word { max-width: 100%; padding: 1px 5px 3px; border-radius: 8px; overflow-wrap: anywhere; }
+    .caption-word.active { background: #ffe15a; color: #15130a; }
 
     .footer {
-      padding-top: 25px;
-      border-top: 1px solid var(--line);
+      position: absolute;
+      right: 72px;
+      bottom: 42px;
+      left: 72px;
+      min-height: 36px;
       color: var(--muted);
-      font-size: 18px;
-      font-weight: 720;
-      letter-spacing: .12em;
+      font-size: 16px;
+      font-weight: 750;
+      letter-spacing: .13em;
     }
-    .footer-accent { color: var(--accent); }
-
-    body.dark .query-window, body.dark .mini-card, body.dark .compare-side,
-    body.dark .desktop, body.dark .phone { background: #1D2025; }
+    .footer-handle { color: var(--accent); }
 
     @media (prefers-reduced-motion: reduce) {
-      *, *:before, *:after { transition: none !important; }
+      *, *::before, *::after { animation: none !important; transition: none !important; }
     }
   </style>
 </head>
-<body>
+<body class="tone-dark">
   <header class="topbar">
     <div class="brand"><span class="brand-mark">S</span><span>SYSTEMCRAFT</span></div>
-    <div class="counter" id="counter">01 / 08</div>
+    <div class="topic-label" id="topic-label"></div>
   </header>
+  <div class="progress-track"><div class="progress-bar"></div></div>
+  <div class="scene-counter" id="scene-counter"></div>
   <main id="scene" aria-live="off"></main>
-  <footer class="footer"><span>SOFTWARE · AUTOMATION · SYSTEMS</span><span class="footer-accent">BUILD WITH INTENT</span></footer>
+  <section class="caption-stage" aria-label="Narration captions">
+    <div class="caption-words" id="caption-words"></div>
+  </section>
+  <footer class="footer"><span id="layout-label"></span><span class="footer-handle">@systemcraft2026</span></footer>
   <script>
     (() => {
       const root = document.documentElement;
+      const body = document.body;
       const sceneHost = document.getElementById("scene");
-      const counter = document.getElementById("counter");
-      let activeIndex = -1;
+      const captionHost = document.getElementById("caption-words");
+      const counter = document.getElementById("scene-counter");
+      const topicLabel = document.getElementById("topic-label");
+      const layoutLabel = document.getElementById("layout-label");
       let storyboard = null;
       let sceneStarts = [];
+      let activeScene = -1;
+      let activeWord = -1;
 
       const element = (tag, className, text) => {
         const node = document.createElement(tag);
@@ -364,155 +435,165 @@
         return node;
       };
 
-      const addTextBlock = (parent, scene, includeBody = true) => {
-        parent.append(element("div", "eyebrow", scene.eyebrow));
-        parent.append(element("h1", "", scene.heading));
-        if (includeBody) parent.append(element("p", "body-copy", scene.body));
+      const visualFor = (scene) => {
+        const points = scene.supportingPoints;
+        if (scene.layout === "hook") {
+          const visual = element("div", "visual layout-hook");
+          visual.append(element("div", "hook-orbit"));
+          visual.append(element("div", "hook-copy", points.join("  ·  ")));
+          return visual;
+        }
+        if (scene.layout === "stat") {
+          const visual = element("div", "visual layout-stat");
+          visual.append(element("div", "signal-word", points[0]));
+          const mark = element("div", "signal-mark");
+          mark.append(element("span", "", "↗"));
+          visual.append(mark);
+          return visual;
+        }
+        if (scene.layout === "compare") {
+          const visual = element("div", "visual layout-compare");
+          points.slice(0, 2).forEach((point, index) => {
+            const panel = element("div", "compare-panel");
+            panel.append(element("span", "compare-label", index === 0 ? "DETAIL A" : "DETAIL B"));
+            panel.append(element("strong", "", point));
+            visual.append(panel);
+          });
+          if (points.length === 1) {
+            const panel = element("div", "compare-panel");
+            panel.append(element("span", "compare-label", "READ THIS WITH"));
+            panel.append(element("strong", "", scene.headline));
+            visual.append(panel);
+          }
+          return visual;
+        }
+        if (scene.layout === "steps") {
+          const visual = element("div", "visual layout-steps");
+          points.forEach((point, index) => {
+            const row = element("div", "point step-row");
+            row.append(element("span", "step-number", String(index + 1).padStart(2, "0")));
+            row.append(element("span", "", point));
+            visual.append(row);
+          });
+          return visual;
+        }
+        if (scene.layout === "showcase") {
+          const visual = element("div", "visual layout-showcase");
+          const window = element("div", "showcase-window");
+          const bar = element("div", "window-bar");
+          [0, 1, 2].forEach(() => bar.append(element("i")));
+          window.append(bar);
+          window.append(element("div", "showcase-title", points[0]));
+          const lines = element("div", "showcase-lines");
+          [0, 1, 2].forEach(() => lines.append(element("div", "showcase-line")));
+          window.append(lines);
+          window.append(element("div", "showcase-caption", points.slice(1).join(" · ")));
+          visual.append(window);
+          return visual;
+        }
+        if (scene.layout === "callout") {
+          const visual = element("div", "visual layout-callout");
+          visual.append(element("span", "quote-mark", "“"));
+          visual.append(element("div", "quote-copy", points.join("  ·  ")));
+          return visual;
+        }
+        const visual = element("div", "visual layout-cta");
+        visual.append(element("div", "cta-eyebrow", "A THOUGHT TO TAKE WITH YOU"));
+        visual.append(element("div", "cta-headline", scene.headline));
+        visual.append(element("div", "cta-point", points.join(" · ")));
+        return visual;
       };
 
-      const setProgress = (content, progress) => {
-        content.style.setProperty("--opacity", String(.55 + progress * .45));
-        content.style.setProperty("--offset", `${(1 - progress) * 34}px`);
-        content.style.setProperty("--scale", String(.985 + progress * .015));
-      };
-
-      const drawCards = (parent, cards) => {
-        const grid = element("div", "card-grid");
-        cards.slice(0, 4).forEach((card, index) => {
-          const item = element("article", "mini-card");
-          item.append(element("span", "mini-number", String(index + 1).padStart(2, "0")));
-          item.append(element("h3", "", card.title));
-          item.append(element("p", "", card.body));
-          grid.append(item);
-        });
-        parent.append(grid);
-      };
-
-      const renderScene = (scene, index, progress) => {
-        document.body.classList.toggle("dark", scene.theme === "dark");
+      const renderScene = (scene, index) => {
+        body.className = `tone-${scene.tone}`;
         counter.textContent = `${String(index + 1).padStart(2, "0")} / ${String(storyboard.scenes.length).padStart(2, "0")}`;
+        topicLabel.textContent = storyboard.topic || "";
+        layoutLabel.textContent = scene.layout.toUpperCase();
         sceneHost.replaceChildren();
         const content = element("section", "scene-content");
-        setProgress(content, progress);
-        addTextBlock(content, scene, scene.type !== "cta" && scene.type !== "insight");
-
-        if (scene.type === "hook") {
-          const card = element("div", "hero-card");
-          card.append(element("span", "hero-line"));
-          card.append(element("strong", "", scene.body));
-          content.append(card);
-        } else if (scene.type === "query") {
-          const card = element("div", "query-card");
-          const query = element("div", "query-window");
-          query.append(element("span", "query-dot"));
-          query.append(element("span", "", scene.body));
-          card.append(query);
-          const results = element("div", "result-list");
-          [scene.heading, "A repeatable step", "A clear next action"].forEach((text, i) => {
-            const row = element("div", "result-row");
-            row.append(element("span", "result-index", `0${i + 1}`));
-            row.append(element("span", "", text));
-            results.append(row);
-          });
-          card.append(results);
-          content.append(card);
-        } else if (scene.type === "breakdown") {
-          const panel = element("div", "panel");
-          drawCards(panel, scene.cards);
-          content.append(panel);
-        } else if (scene.type === "comparison") {
-          const card = element("div", "compare-card");
-          const columns = element("div", "compare-columns");
-          const before = element("div", "compare-side");
-          before.append(element("span", "compare-label", "BEFORE"));
-          before.append(element("strong", "", scene.before));
-          const after = element("div", "compare-side after");
-          after.append(element("span", "compare-label", "AFTER"));
-          after.append(element("strong", "", scene.after));
-          columns.append(before, after);
-          card.append(columns);
-          card.append(element("div", "competitor", `Compared with: ${scene.competitor}`));
-          content.append(card);
-        } else if (scene.type === "mockup") {
-          const card = element("div", "mockup-card");
-          const devices = element("div", "device-row");
-          const desktop = element("div", "desktop");
-          const top = element("div", "desktop-top");
-          top.append(element("i"), element("i"), element("i"));
-          desktop.append(top);
-          const main = element("div", "desktop-main");
-          const nav = element("div", "desktop-nav");
-          [1, 2, 3, 4].forEach(() => nav.append(element("b")));
-          const mainContent = element("div", "desktop-content");
-          mainContent.append(element("div", "desktop-title", scene.desktop));
-          const blocks = element("div", "desktop-blocks");
-          [1, 2, 3, 4].forEach(() => blocks.append(element("i")));
-          mainContent.append(blocks);
-          main.append(nav, mainContent);
-          desktop.append(main);
-          const phone = element("div", "phone");
-          phone.append(element("div", "phone-notch"));
-          phone.append(element("div", "phone-label", "TODAY"));
-          phone.append(element("div", "phone-task", scene.mobile));
-          devices.append(desktop, phone);
-          card.append(devices);
-          content.append(card);
-        } else if (scene.type === "workflow") {
-          const list = element("div", "flow-list");
-          ["Detect the trigger", "Route the useful context", "Review the outcome"].forEach((text, i) => {
-            const row = element("div", "flow-step");
-            row.append(element("b", "", String(i + 1)));
-            row.append(element("span", "", text));
-            list.append(row);
-          });
-          content.append(list);
-        } else if (scene.type === "insight") {
-          const card = element("div", "insight-card");
-          card.append(element("span", "insight-mark", "“"));
-          card.append(element("strong", "", scene.body));
-          content.append(card);
-        } else if (scene.type === "cta") {
-          const card = element("div", "cta-card");
-          card.append(element("span", "eyebrow", "FOLLOW FOR PRACTICAL TECH"));
-          card.append(element("strong", "", scene.body));
-          card.append(element("div", "cta-handle", scene.callToAction || "@systemcraft2026"));
-          content.append(card);
-        }
-
+        content.append(element("div", "scene-kicker", scene.layout.toUpperCase()));
+        content.append(element("h1", "", scene.headline));
+        content.append(visualFor(scene));
         sceneHost.append(content);
+
+        const maxHeight = Math.max(100, sceneHost.clientHeight - 80);
+        const fit = Math.min(1, maxHeight / content.scrollHeight, (sceneHost.clientWidth - 24) / content.scrollWidth);
+        content.style.setProperty("--fit-scale", String(Math.max(.58, fit)));
+        activeWord = -1;
+      };
+
+      const renderCaptions = (scene, sceneTime) => {
+        const words = scene.wordTimings || [];
+        if (!words.length) {
+          captionHost.textContent = scene.narration;
+          return;
+        }
+        let current = words.findIndex((word) => sceneTime >= word.startMs && sceneTime < word.endMs);
+        if (current < 0) {
+          current = words.findIndex((word) => sceneTime < word.endMs);
+          if (current < 0) current = words.length - 1;
+        }
+        if (current === activeWord) return;
+        activeWord = current;
+        const first = Math.max(0, current - 3);
+        const last = Math.min(words.length, current + 4);
+        const fragment = document.createDocumentFragment();
+        for (let index = first; index < last; index += 1) {
+          const word = element("span", `caption-word${index === current ? " active" : ""}`, words[index].text);
+          if (index === current) word.setAttribute("aria-current", "true");
+          fragment.append(word);
+        }
+        captionHost.replaceChildren(fragment);
       };
 
       window.__STORYBOARD__ = null;
       window.__SET_STORYBOARD__ = (value) => {
         storyboard = value;
         sceneStarts = [];
-        let current = 0;
+        let elapsed = 0;
         storyboard.scenes.forEach((scene) => {
-          sceneStarts.push(current);
-          current += Number(scene.durationMs);
+          sceneStarts.push(elapsed);
+          elapsed += Number(scene.durationMs);
         });
-        activeIndex = -1;
+        activeScene = -1;
         window.__SET_TIME__(0);
       };
-      window.__SET_TIME__ = (ms) => {
+
+      window.__SET_TIME__ = (timeMs) => {
         if (!storyboard || !storyboard.scenes.length) return;
+        const totalMs = sceneStarts.at(-1) + Number(storyboard.scenes.at(-1).durationMs);
+        const safeTime = Math.max(0, Math.min(timeMs, totalMs));
         let index = 0;
-        for (let i = 1; i < sceneStarts.length; i++) {
-          if (ms >= sceneStarts[i]) index = i;
+        for (let current = 1; current < sceneStarts.length; current += 1) {
+          if (safeTime >= sceneStarts[current]) index = current;
           else break;
         }
         const scene = storyboard.scenes[index];
-        const start = sceneStarts[index];
+        const sceneTime = safeTime - sceneStarts[index];
         const duration = Math.max(1, Number(scene.durationMs));
-        const progress = Math.max(0, Math.min(1, (ms - start) / duration));
-        root.style.setProperty("--progress", String(progress));
-        if (activeIndex !== index) {
-          activeIndex = index;
-          renderScene(scene, index, progress);
-        } else {
-          const content = sceneHost.querySelector(".scene-content");
-          if (content) setProgress(content, progress);
+        const progress = Math.max(0, Math.min(1, sceneTime / duration));
+        const overall = Math.max(0, Math.min(1, safeTime / totalMs));
+        root.style.setProperty("--progress", String(overall));
+        root.style.setProperty("--drift-x", `${Math.sin(safeTime / 5000) * 18}px`);
+        root.style.setProperty("--drift-y", `${Math.cos(safeTime / 6200) * 20}px`);
+        if (activeScene !== index) {
+          activeScene = index;
+          renderScene(scene, index);
         }
+        const enterDuration = scene.pace === "quick" ? .1 : scene.pace === "linger" ? .18 : .14;
+        const exitDuration = scene.pace === "quick" ? .08 : scene.pace === "linger" ? .14 : .11;
+        const enter = Math.min(1, progress / enterDuration);
+        const leave = Math.min(1, (1 - progress) / exitDuration);
+        const opacity = enter * leave;
+        const offset = (1 - enter) * 38 - (1 - leave) * 24;
+        const scale = .975 + enter * .025 - (1 - leave) * .012;
+        const content = sceneHost.querySelector(".scene-content");
+        if (content) {
+          content.style.setProperty("--opacity", String(opacity));
+          content.style.setProperty("--offset", `${offset}px`);
+          content.style.setProperty("--scale", String(scale));
+        }
+        renderCaptions(scene, sceneTime);
       };
     })();
   </script>

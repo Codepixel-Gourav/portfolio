@@ -20,7 +20,7 @@ class ReelGeneratorServiceTest {
     Path outputDirectory;
 
     @Test
-    void fallbackStoryboardHasEightTopicMatchedScenesAndFourBreakdownCards() throws Exception {
+    void fallbackStoryboardHasEightTopicMatchedBeatsWithLayoutAndNarration() throws Exception {
         ObjectMapper mapper = new ObjectMapper();
         ReelGeneratorService generator = new ReelGeneratorService(mapper,
             new MockEnvironment()
@@ -32,10 +32,37 @@ class ReelGeneratorServiceTest {
 
         assertEquals("OAuth token workflows", storyboard.path("topic").asText());
         assertEquals(8, storyboard.path("scenes").size());
-        assertEquals(4, storyboard.path("scenes").get(2).path("cards").size());
-        assertEquals("comparison", storyboard.path("scenes").get(3).path("type").asText());
-        assertEquals("mockup", storyboard.path("scenes").get(4).path("type").asText());
-        assertEquals("@systemcraft2026", storyboard.path("scenes").get(7).path("callToAction").asText());
+        assertEquals("hook", storyboard.path("scenes").get(0).path("layout").asText());
+        assertEquals("cta", storyboard.path("scenes").get(7).path("layout").asText());
+        assertTrue(storyboard.path("scenes").get(0).path("headline").asText().contains("Secure"));
+        assertTrue(storyboard.path("scenes").get(0).path("supportingPoints").isArray());
+        assertTrue(storyboard.path("scenes").get(0).path("narration").asText().contains("OAuth"));
+        for (JsonNode scene : storyboard.path("scenes")) {
+            int words = scene.path("narration").asText().trim().split("\\s+").length;
+            assertTrue(words >= 10 && words <= 15);
+            assertTrue(scene.path("supportingPoints").size() >= 1);
+            assertTrue(scene.path("pace").isTextual());
+        }
+    }
+
+    @Test
+    void richerTopicContextProducesTenBeatsAndUsesAllSuppliedFields() throws Exception {
+        ObjectMapper mapper = new ObjectMapper();
+        ReelGeneratorService generator = new ReelGeneratorService(mapper,
+            new MockEnvironment()
+                .withProperty("gemini.api-key", "")
+                .withProperty("reel.output-dir", outputDirectory.toString()));
+
+        JsonNode storyboard = mapper.readTree(generator.generateMotionStoryboard(
+            "Desert night sky", "Find the Milky Way", "Dark adaptation matters",
+            "Protect night vision. Use red light. Check the moon phase."));
+        String encodedScenes = storyboard.path("scenes").toString();
+
+        assertEquals(10, storyboard.path("scenes").size());
+        assertTrue(encodedScenes.contains("Desert night sky"));
+        assertTrue(encodedScenes.contains("Find the Milky Way"));
+        assertTrue(encodedScenes.contains("Dark adaptation"));
+        assertTrue(encodedScenes.contains("red light"));
     }
 
     @Test
