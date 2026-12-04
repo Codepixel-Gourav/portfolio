@@ -32,6 +32,12 @@ Keep the bot token and webhook secret only in Render environment settings; never
 
 The initial content library is curated evergreen copy, not live technology news or AI-generated copy. No separate AI provider key is required. One-off content submitted in Social Studio also goes to Telegram for approval.
 
+### Motion-UI Reels
+
+When `GITHUB_REEL_TOKEN` is configured, creating a Reel draft generates an eight-scene topic-specific storyboard with Gemini and dispatches `.github/workflows/render-reel.yml`. Set `GEMINI_API_KEY` to use the `gemini-2.5-flash` storyboard generator; without it, the app creates a topic-matched fallback storyboard. The workflow renders animated 1080x1920 scenes with Playwright, generates scene narration with Python gTTS (falling back to `espeak-ng`), and uploads the finished MP4. Without the token, Reel generation continues through the app's local renderer.
+
+Configure `GITHUB_REEL_TOKEN` in Render with Actions write access to this repository. Optionally set `GITHUB_REEL_REPOSITORY` (`Codepixel-Gourav/portfolio` by default) and `GITHUB_REEL_REF` (`main` by default). Set `REEL_RENDER_SECRET` both in Render and as a GitHub Actions repository secret with the same random value; the upload endpoint requires this secret in the `X-Reel-Secret` header and accepts MP4 files up to 100 MB. After upload, the app sends the Reel preview and approval buttons through the configured Telegram bot.
+
 ## Instagram DMs and comments
 
 The app has a signed Instagram webhook at https://portfolio-ic6d.onrender.com/webhooks/meta/instagram. Add a strong random META_WEBHOOK_VERIFY_TOKEN secret in Render, deploy/restart, then configure this callback and verify token in Meta Developer Webhooks and subscribe the app to the supported Instagram messages and comments fields. Meta permission review and app-mode restrictions still apply. The webhook validates Meta's HMAC signature, deduplicates event ids, sends rule-based replies from the stated SystemCraft service catalog, avoids quoting prices or promises, and marks failures for provider retry. These responses are rule-based rather than an LLM; the dashboard reports that subscriptions are still needed.

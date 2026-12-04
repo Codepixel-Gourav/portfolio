@@ -1,0 +1,75 @@
+name: Render Instagram Reel
+
+on:
+  workflow_dispatch:
+    inputs:
+      post_id:
+        description: Instagram post id
+        required: true
+        type: string
+      storyboard_b64:
+        description: Base64-encoded Motion-UI storyboard JSON
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install rendering tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg espeak-ng
+          python -m pip install --upgrade pip
+          python -m pip install gTTS
+          npm ci --no-audit --no-fund
+          npx playwright install --with-deps chromium
+        working-directory: reel-renderer
+
+      - name: Write storyboard
+        env:
+          STORYBOARD_B64: ${{ inputs.storyboard_b64 }}
+        run: |
+          printf '%s' "$STORYBOARD_B64" | base64 --decode > reel-renderer/storyboard.json
+          python -m json.tool reel-renderer/storyboard.json > /dev/null
+
+      - name: Render Reel
+        run: npm run render
+        working-directory: reel-renderer
+
+      - name: Upload Reel and send approval preview
+        env:
+          POST_ID: ${{ inputs.post_id }}
+          REEL_RENDER_SECRET: ${{ secrets.REEL_RENDER_SECRET }}
+        run: |
+          if [[ ! "$POST_ID" =~ ^[0-9]+$ ]]; then
+            echo "post_id must be a positive integer" >&2
+            exit 1
+          fi
+          if [[ -z "$REEL_RENDER_SECRET" ]]; then
+            echo "REEL_RENDER_SECRET is not configured" >&2
+            exit 1
+          fi
+          curl --fail-with-body --silent --show-error --retry 2 \
+            -X POST \
+            -H "X-Reel-Secret: $REEL_RENDER_SECRET" \
+            -H "Content-Type: video/mp4" \
+            --data-binary @reel-renderer/reel.mp4 \
+            "https://portfolio-ic6d.onrender.com/api/public/social-reel/$POST_ID/upload"

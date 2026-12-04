@@ -58,6 +58,11 @@ public class TelegramApprovalService {
         if (!configured()) return;
         if (!webhookRegistered && !registerWebhook()) return;
         for (InstagramAutomationService.ApprovalPost post : automation.pendingApprovals()) {
+            if ("REEL".equalsIgnoreCase(post.mediaType())
+                    && automation.externalReelRendererConfigured()
+                    && !automation.hasGeneratedReel(post.id())) {
+                continue;
+            }
             try {
                 sendApprovalNotice(post);
                 automation.markApprovalSent(post.id());
@@ -99,6 +104,25 @@ public class TelegramApprovalService {
 
     public boolean configured() {
         return !botToken.isBlank() && !chatId.isBlank() && !adminUserId.isBlank() && !webhookSecret.isBlank();
+    }
+
+    public void sendUploadedReelPreview(long postId) {
+        if (!configured()) {
+            LOG.warn("Uploaded Reel preview was not sent because Telegram approval is not configured; postId={}", postId);
+            return;
+        }
+        InstagramAutomationService.ApprovalPost post = automation.pendingReelApproval(postId);
+        if (post == null) {
+            throw new IllegalStateException("Uploaded Reel is no longer awaiting approval.");
+        }
+        try {
+            sendApprovalNotice(post);
+            automation.markApprovalSent(postId);
+        } catch (Exception e) {
+            LOG.error("Uploaded Reel Telegram preview failed; postId={}, exceptionType={}",
+                postId, e.getClass().getSimpleName());
+            throw new IllegalStateException("Reel uploaded, but the Telegram approval preview could not be sent.");
+        }
     }
 
     private void sendApprovalNotice(InstagramAutomationService.ApprovalPost post)

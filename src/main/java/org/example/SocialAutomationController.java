@@ -5,9 +5,14 @@ import jakarta.validation.constraints.Future;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
+import jakarta.servlet.http.HttpServletRequest;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.core.env.Environment;
 import org.springframework.http.CacheControl;
 import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.core.io.InputStreamResource;
@@ -17,15 +22,23 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.time.OffsetDateTime;
 import java.util.Map;
 
 @RestController
 public class SocialAutomationController {
+    private static final Logger LOG = LoggerFactory.getLogger(SocialAutomationController.class);
     private final InstagramAutomationService automation;
+    private final TelegramApprovalService approvals;
+    private final String reelRenderSecret;
 
-    public SocialAutomationController(InstagramAutomationService automation) {
+    public SocialAutomationController(InstagramAutomationService automation, TelegramApprovalService approvals,
+                                      Environment environment) {
         this.automation = automation;
+        this.approvals = approvals;
+        this.reelRenderSecret = environment.getProperty("reel.render-secret", "");
     }
 
     @GetMapping("/api/admin/social/overview")
@@ -99,6 +112,36 @@ public class SocialAutomationController {
         } catch (NoSuchFileException e) {
             return ResponseEntity.notFound().build();
         }
+    }
+
+    @PostMapping(value = "/api/public/social-reel/{postId}/upload", consumes = "video/mp4")
+    public ResponseEntity<Map<String, String>> uploadReel(
+            @PathVariable long postId,
+            @RequestHeader(name = "X-Reel-Secret", required = false) String receivedSecret,
+            HttpServletRequest request) throws IOException {
+        if (reelRenderSecret.isBlank() || receivedSecret == null
+                || !MessageDigest.isEqual(reelRenderSecret.getBytes(StandardCharsets.UTF_8),
+                    receivedSecret.getBytes(StandardCharsets.UTF_8))) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
+                .body(Map.of("message", "Invalid Reel upload credentials."));
+        }
+        if (request.getContentLengthLong() > 100L * 1024L * 1024L) {
+            return ResponseEntity.status(HttpStatus.PAYLOAD_TOO_LARGE)
+                .body(Map.of("message", "Uploaded Reel exceeds the 100 MB size limit."));
+        }
+        try {
+            automation.storeRenderedReel(postId, request.getInputStream(), request.getContentLengthLong());
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(Map.of("message", e.getMessage()));
+        }
+        try {
+            approvals.sendUploadedReelPreview(postId);
+        } catch (IllegalStateException e) {
+            LOG.error("Rendered Reel was stored but approval delivery failed; postId={}", postId);
+            return ResponseEntity.status(HttpStatus.BAD_GATEWAY)
+                .body(Map.of("message", e.getMessage()));
+        }
+        return ResponseEntity.ok(Map.of("status", "uploaded"));
     }
 
     @ExceptionHandler({IllegalArgumentException.class, IllegalStateException.class})

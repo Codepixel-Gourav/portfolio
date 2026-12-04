@@ -89,6 +89,10 @@ public class InstagramAutomationService {
     private final String keyBase64;
     private final String redirectUri;
     private final String publicBaseUrl;
+    private final String githubReelToken;
+    private final String githubReelRepository;
+    private final String githubReelRef;
+    private final boolean reelRenderSecretConfigured;
     private final boolean webhookConfigured;
     private final boolean telegramApprovalConfigured;
 
@@ -102,6 +106,10 @@ public class InstagramAutomationService {
         this.keyBase64 = env.getProperty("meta.token-encryption-key", "");
         this.redirectUri = env.getProperty("meta.redirect-uri", "");
         this.publicBaseUrl = resolvePublicBaseUrl(env);
+        this.githubReelToken = env.getProperty("github.reel-token", "");
+        this.githubReelRepository = env.getProperty("github.reel-repository", "Codepixel-Gourav/portfolio");
+        this.githubReelRef = env.getProperty("github.reel-ref", "main");
+        this.reelRenderSecretConfigured = !env.getProperty("reel.render-secret", "").isBlank();
         this.webhookConfigured = !env.getProperty("meta.webhook-verify-token", "").isBlank()
                 && !env.getProperty("meta.app-secret", "").isBlank();
         this.telegramApprovalConfigured = !env.getProperty("telegram.bot-token", "").isBlank()
@@ -172,10 +180,57 @@ public class InstagramAutomationService {
 
     public long createDraft(Draft d) {
         String type = "REEL".equalsIgnoreCase(d.mediaType()) ? "REEL" : "IMAGE";
-        return jdbc.queryForObject("""
+        Long postId = jdbc.queryForObject("""
             INSERT INTO instagram_posts(title,image_heading,image_subheading,caption,scheduled_at,status,media_type)
             VALUES(?,?,?,?,?,'PENDING_APPROVAL',?) RETURNING id
             """, Long.class, d.title(), d.imageHeading(), d.imageSubheading(), d.caption(), d.scheduledAt(), type);
+        if ("REEL".equals(type) && !githubReelToken.isBlank()) {
+            dispatchReelRenderer(postId, d);
+        }
+        return postId;
+    }
+
+    private void dispatchReelRenderer(long postId, Draft draft) {
+        boolean dispatched = false;
+        try {
+            String[] repository = githubReelRepository.split("/", -1);
+            if (repository.length != 2 || !repository[0].matches("[A-Za-z0-9_.-]+")
+                    || !repository[1].matches("[A-Za-z0-9_.-]+")
+                    || githubReelRef.isBlank()) {
+                throw new IllegalStateException("GitHub Reel renderer repository or ref is invalid.");
+            }
+            String storyboard = reelGenerator.generateMotionStoryboard(
+                draft.title(), draft.imageHeading(), draft.imageSubheading(), draft.caption());
+            String storyboardBase64 = Base64.getEncoder()
+                .encodeToString(storyboard.getBytes(StandardCharsets.UTF_8));
+            URI dispatchUri = UriComponentsBuilder.fromUriString(
+                    "https://api.github.com/repos/{owner}/{repo}/actions/workflows/render-reel.yml/dispatches")
+                .buildAndExpand(repository[0], repository[1])
+                .toUri();
+            HttpHeaders headers = new HttpHeaders();
+            headers.setBearerAuth(githubReelToken);
+            headers.setAccept(List.of(MediaType.valueOf("application/vnd.github+json")));
+            headers.setContentType(MediaType.APPLICATION_JSON);
+            Map<String, Object> request = Map.of(
+                "ref", githubReelRef,
+                "inputs", Map.of("post_id", Long.toString(postId), "storyboard_b64", storyboardBase64));
+            rest.postForEntity(dispatchUri, new HttpEntity<>(request, headers), String.class);
+            dispatched = true;
+            LOG.info("Dispatched GitHub Reel renderer; postId={}, repository={}", postId, githubReelRepository);
+        } catch (RestClientResponseException e) {
+            LOG.error("GitHub Reel render dispatch failed; postId={}, status={}", postId, e.getStatusCode());
+        } catch (Exception e) {
+            LOG.error("GitHub Reel render dispatch failed; postId={}, exceptionType={}",
+                postId, e.getClass().getSimpleName());
+        }
+        if (!dispatched) {
+            try {
+                ensureReelGenerated(postId);
+            } catch (Exception e) {
+                LOG.error("Local Reel fallback also failed after dispatch error; postId={}, exceptionType={}",
+                    postId, e.getClass().getSimpleName());
+            }
+        }
     }
 
     public void approve(long id) {
@@ -243,6 +298,33 @@ public class InstagramAutomationService {
             throw new IllegalArgumentException("Post not found for Reel generation: " + postId);
         }
         return reelGenerator.generateReel(detail.id(), detail.title(), detail.heading(), detail.subheading(), detail.caption());
+    }
+
+    public boolean externalReelRendererConfigured() {
+        return !githubReelToken.isBlank() && reelRenderSecretConfigured;
+    }
+
+    public boolean hasGeneratedReel(long postId) {
+        return reelGenerator.getReelFile(postId) != null;
+    }
+
+    public Path storeRenderedReel(long postId, java.io.InputStream input, long contentLength) throws java.io.IOException {
+        Integer allowed = DataAccessUtils.singleResult(jdbc.query(
+            "SELECT 1 FROM instagram_posts WHERE id=? AND COALESCE(media_type,'IMAGE')='REEL' AND status='PENDING_APPROVAL'",
+            (r,n) -> r.getInt(1), postId));
+        if (allowed == null) {
+            throw new IllegalArgumentException("Only a pending Reel can receive a rendered video.");
+        }
+        return reelGenerator.saveUploadedReel(postId, input, contentLength);
+    }
+
+    public ApprovalPost pendingReelApproval(long postId) {
+        return DataAccessUtils.singleResult(jdbc.query("""
+            SELECT id,title,image_heading,image_subheading,caption,scheduled_at,COALESCE(media_type,'IMAGE')
+            FROM instagram_posts
+            WHERE id=? AND status='PENDING_APPROVAL' AND COALESCE(media_type,'IMAGE')='REEL'
+            """, (r,n) -> new ApprovalPost(r.getLong(1),r.getString(2),r.getString(3),r.getString(4),
+                r.getString(5),r.getObject(6,OffsetDateTime.class),r.getString(7)), postId));
     }
 
     public Path publicReelFile(long postId) {

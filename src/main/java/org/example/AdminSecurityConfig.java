@@ -58,7 +58,10 @@ public class AdminSecurityConfig {
                 .csrf(csrf -> csrf
                         .csrfTokenRepository(csrfRepository)
                         .csrfTokenRequestHandler(new CsrfTokenRequestAttributeHandler())
-                        .ignoringRequestMatchers("/webhooks/meta/instagram", "/webhooks/telegram/instagram"))
+                        .ignoringRequestMatchers(
+                                "/webhooks/meta/instagram",
+                                "/webhooks/telegram/instagram",
+                                "/api/public/social-reel/*/upload"))
                 .securityContext(context -> context
                         .securityContextRepository(securityContextRepository)
                         .requireExplicitSave(true))
