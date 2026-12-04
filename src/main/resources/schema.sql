@@ -37,12 +37,14 @@ CREATE TABLE IF NOT EXISTS instagram_posts (
     caption TEXT NOT NULL,
     scheduled_at TIMESTAMPTZ NOT NULL,
     status VARCHAR(24) NOT NULL DEFAULT 'DRAFT',
+    media_type VARCHAR(16) NOT NULL DEFAULT 'IMAGE',
     instagram_media_id TEXT,
     failure_note VARCHAR(240),
     created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 ALTER TABLE instagram_posts ADD COLUMN IF NOT EXISTS approval_notified_at TIMESTAMPTZ;
+ALTER TABLE instagram_posts ADD COLUMN IF NOT EXISTS media_type VARCHAR(16) NOT NULL DEFAULT 'IMAGE';
 -- Existing automatically approved queue rows must be reviewed before they can publish.
 UPDATE instagram_posts SET status='PENDING_APPROVAL',updated_at=CURRENT_TIMESTAMP
 WHERE status='APPROVED' AND approval_notified_at IS NULL;

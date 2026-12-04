@@ -9,6 +9,8 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestTemplate;
 
+import java.net.URI;
+import java.net.URISyntaxException;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.ZoneId;
@@ -21,6 +23,7 @@ public class TelegramApprovalService {
     private static final Logger LOG = LoggerFactory.getLogger(TelegramApprovalService.class);
     private static final ZoneId INDIA = ZoneId.of("Asia/Kolkata");
     private static final DateTimeFormatter DISPLAY_TIME = DateTimeFormatter.ofPattern("EEE, d MMM · h:mm a").withZone(INDIA);
+    private static final String DEFAULT_SITE_URL = "https://portfolio-ic6d.onrender.com";
     private final InstagramAutomationService automation;
     private final RestTemplate rest;
     private final ObjectMapper mapper;
@@ -39,7 +42,7 @@ public class TelegramApprovalService {
         this.chatId = env.getProperty("telegram.chat-id", "");
         this.adminUserId = env.getProperty("telegram.admin-user-id", "");
         this.webhookSecret = env.getProperty("telegram.webhook-secret", "");
-        this.siteUrl = env.getProperty("telegram.site-url", System.getenv().getOrDefault("RENDER_EXTERNAL_URL", "https://portfolio-ic6d.onrender.com"));
+        this.siteUrl = resolveSiteUrl(env);
     }
 
     @Scheduled(fixedDelay = 60000L, initialDelay = 15000L)
@@ -48,7 +51,7 @@ public class TelegramApprovalService {
         if (!webhookRegistered && !registerWebhook()) return;
         for (InstagramAutomationService.ApprovalPost post : automation.pendingApprovals()) {
             try {
-                sendPhoto(post);
+                sendApprovalNotice(post);
                 automation.markApprovalSent(post.id());
             } catch (Exception e) {
                 LOG.warn("Telegram post approval notice failed; postId={}, exceptionType={}", post.id(), e.getClass().getSimpleName());
@@ -89,8 +92,9 @@ public class TelegramApprovalService {
         return !botToken.isBlank() && !chatId.isBlank() && !adminUserId.isBlank() && !webhookSecret.isBlank();
     }
 
-    private void sendPhoto(InstagramAutomationService.ApprovalPost post) {
-        String site = System.getenv().getOrDefault("RENDER_EXTERNAL_URL", "https://portfolio-ic6d.onrender.com");
+    private void sendApprovalNotice(InstagramAutomationService.ApprovalPost post) {
+        boolean reel = "REEL".equalsIgnoreCase(post.mediaType());
+        if (reel) automation.ensureReelGenerated(post.id());
         String caption = "Post approval needed\n" + post.title() + "\nScheduled: " + DISPLAY_TIME.format(post.scheduledAt())
                 + " India time\n\n" + post.caption();
         if (caption.length() > 1000) caption = caption.substring(0, 997) + "…";
@@ -98,12 +102,15 @@ public class TelegramApprovalService {
                 Map.of("text", "Approve & schedule", "callback_data", "post:approve:" + post.id()),
                 Map.of("text", "Reject", "callback_data", "post:reject:" + post.id())));
         Map<String, Object> markup = Map.of("inline_keyboard", buttons);
+        String mediaUrl = reel
+                ? siteUrl + "/api/public/social-reel/" + post.id() + ".mp4"
+                : siteUrl + "/api/public/social-card/" + post.id() + ".png";
         Map<String, Object> body = Map.of(
                 "chat_id", chatId,
-                "photo", site + "/api/public/social-card/" + post.id() + ".png",
+                reel ? "video" : "photo", mediaUrl,
                 "caption", caption,
                 "reply_markup", markup);
-        Map<?, ?> response = rest.postForObject(api("sendPhoto"), body, Map.class);
+        Map<?, ?> response = rest.postForObject(api(reel ? "sendVideo" : "sendPhoto"), body, Map.class);
         if (response == null || !Boolean.TRUE.equals(response.get("ok"))) throw new IllegalStateException("Telegram did not accept the approval notice.");
     }
 
@@ -113,6 +120,28 @@ public class TelegramApprovalService {
     }
 
     private String api(String method) { return "https://api.telegram.org/bot" + botToken + "/" + method; }
+
+    private String resolveSiteUrl(Environment env) {
+        String site = normalizeSiteUrl(env.getProperty("telegram.site-url"));
+        if (site == null) site = normalizeSiteUrl(System.getenv("RENDER_EXTERNAL_URL"));
+        return site == null ? DEFAULT_SITE_URL : site;
+    }
+
+    private String normalizeSiteUrl(String candidate) {
+        if (candidate == null || candidate.isBlank()) return null;
+        try {
+            URI uri = URI.create(candidate.trim());
+            String host = uri.getHost();
+            int port = uri.getPort();
+            if (!"https".equalsIgnoreCase(uri.getScheme()) || host == null
+                    || uri.getRawUserInfo() != null || port == 0 || port > 65535) {
+                return null;
+            }
+            return new URI("https", null, host, port, null, null, null).toASCIIString();
+        } catch (IllegalArgumentException | URISyntaxException e) {
+            return null;
+        }
+    }
 
     private boolean registerWebhook() {
         try {

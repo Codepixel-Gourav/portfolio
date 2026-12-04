@@ -1,7 +1,32 @@
 package org.example;
 
-import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import java.awt.Color;
+import java.awt.Font;
+import java.awt.GradientPaint;
+import java.awt.Graphics2D;
+import java.awt.RenderingHints;
+import java.awt.image.BufferedImage;
+import java.io.ByteArrayOutputStream;
+import java.net.URI;
+import java.net.URISyntaxException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
+import java.util.Arrays;
+import java.util.Base64;
+import java.util.List;
+import java.util.Map;
+
+import javax.crypto.Cipher;
+import javax.crypto.spec.GCMParameterSpec;
+import javax.crypto.spec.SecretKeySpec;
+import javax.imageio.ImageIO;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.core.env.Environment;
@@ -17,29 +42,7 @@ import org.springframework.util.MultiValueMap;
 import org.springframework.web.client.RestTemplate;
 import org.springframework.web.util.UriComponentsBuilder;
 
-import javax.crypto.Cipher;
-import javax.crypto.spec.GCMParameterSpec;
-import javax.crypto.spec.SecretKeySpec;
-import javax.imageio.ImageIO;
-import java.awt.Color;
-import java.awt.Font;
-import java.awt.GradientPaint;
-import java.awt.Graphics2D;
-import java.awt.RenderingHints;
-import java.awt.image.BufferedImage;
-import java.io.ByteArrayOutputStream;
-import java.net.URI;
-import java.net.URISyntaxException;
-import java.nio.charset.StandardCharsets;
-import java.time.LocalDate;
-import java.time.LocalDateTime;
-import java.time.OffsetDateTime;
-import java.time.ZoneId;
-import java.time.format.DateTimeFormatter;
-import java.util.Arrays;
-import java.util.Base64;
-import java.util.List;
-import java.util.Map;
+import com.fasterxml.jackson.databind.ObjectMapper;
 
 @Service
 public class InstagramAutomationService {
@@ -80,6 +83,7 @@ public class InstagramAutomationService {
     private final JdbcTemplate jdbc;
     private final RestTemplate rest;
     private final ObjectMapper mapper;
+    private final ReelGeneratorService reelGenerator;
     private final String graphVersion;
     private final String keyBase64;
     private final String redirectUri;
@@ -87,10 +91,12 @@ public class InstagramAutomationService {
     private final boolean webhookConfigured;
     private final boolean telegramApprovalConfigured;
 
-    public InstagramAutomationService(JdbcTemplate jdbc, RestTemplate rest, ObjectMapper mapper, Environment env) {
+    public InstagramAutomationService(JdbcTemplate jdbc, RestTemplate rest, ObjectMapper mapper,
+                                      ReelGeneratorService reelGenerator, Environment env) {
         this.jdbc = jdbc;
         this.rest = rest;
         this.mapper = mapper;
+        this.reelGenerator = reelGenerator;
         this.graphVersion = env.getProperty("meta.graph-version", "v27.0");
         this.keyBase64 = env.getProperty("meta.token-encryption-key", "");
         this.redirectUri = env.getProperty("meta.redirect-uri", "");
@@ -105,12 +111,8 @@ public class InstagramAutomationService {
 
     private String resolvePublicBaseUrl(Environment env) {
         String baseUrl = normalizePublicBaseUrl(env.getProperty("telegram.site-url"));
-        if (baseUrl == null) {
-            baseUrl = normalizePublicBaseUrl(System.getenv("RENDER_EXTERNAL_URL"));
-        }
-        if (baseUrl == null) {
-            baseUrl = normalizePublicBaseUrl(redirectUri);
-        }
+        if (baseUrl == null) baseUrl = normalizePublicBaseUrl(System.getenv("RENDER_EXTERNAL_URL"));
+        if (baseUrl == null) baseUrl = normalizePublicBaseUrl(redirectUri);
         return baseUrl == null ? DEFAULT_SITE_URL : baseUrl;
     }
 
@@ -153,10 +155,10 @@ public class InstagramAutomationService {
 
     public List<Post> list() {
         return jdbc.query("""
-            SELECT id,title,caption,scheduled_at,status,failure_note
+            SELECT id,title,caption,scheduled_at,status,failure_note,COALESCE(media_type,'IMAGE')
             FROM instagram_posts ORDER BY CASE WHEN status IN ('DRAFT','APPROVED','FAILED') THEN 0 ELSE 1 END, scheduled_at ASC LIMIT 50
             """, (r,n) -> new Post(r.getLong(1), r.getString(2), r.getString(3),
-                r.getObject(4, OffsetDateTime.class), r.getString(5), r.getString(6)));
+                r.getObject(4, OffsetDateTime.class), r.getString(5), r.getString(6), r.getString(7)));
     }
 
     public void setEnabled(boolean value) {
@@ -168,10 +170,11 @@ public class InstagramAutomationService {
     }
 
     public long createDraft(Draft d) {
+        String type = "REEL".equalsIgnoreCase(d.mediaType()) ? "REEL" : "IMAGE";
         return jdbc.queryForObject("""
-            INSERT INTO instagram_posts(title,image_heading,image_subheading,caption,scheduled_at,status)
-            VALUES(?,?,?,?,?,'PENDING_APPROVAL') RETURNING id
-            """, Long.class, d.title(), d.imageHeading(), d.imageSubheading(), d.caption(), d.scheduledAt());
+            INSERT INTO instagram_posts(title,image_heading,image_subheading,caption,scheduled_at,status,media_type)
+            VALUES(?,?,?,?,?,'PENDING_APPROVAL',?) RETURNING id
+            """, Long.class, d.title(), d.imageHeading(), d.imageSubheading(), d.caption(), d.scheduledAt(), type);
     }
 
     public void approve(long id) {
@@ -185,11 +188,11 @@ public class InstagramAutomationService {
 
     public List<ApprovalPost> pendingApprovals() {
         return jdbc.query("""
-            SELECT id,title,image_heading,image_subheading,caption,scheduled_at FROM instagram_posts
+            SELECT id,title,image_heading,image_subheading,caption,scheduled_at,COALESCE(media_type,'IMAGE') FROM instagram_posts
             WHERE status='PENDING_APPROVAL' AND approval_notified_at IS NULL
               AND scheduled_at > CURRENT_TIMESTAMP AND scheduled_at <= CURRENT_TIMESTAMP + INTERVAL '24 hours'
             ORDER BY scheduled_at LIMIT 10
-            """, (r,n) -> new ApprovalPost(r.getLong(1),r.getString(2),r.getString(3),r.getString(4),r.getString(5),r.getObject(6,OffsetDateTime.class)));
+            """, (r,n) -> new ApprovalPost(r.getLong(1),r.getString(2),r.getString(3),r.getString(4),r.getString(5),r.getObject(6,OffsetDateTime.class),r.getString(7)));
     }
 
     public void markApprovalSent(long id) {
@@ -207,8 +210,31 @@ public class InstagramAutomationService {
     }
 
     public void retry(long id) {
-        if (jdbc.update("UPDATE instagram_posts SET status='APPROVED',failure_note=NULL,scheduled_at=CURRENT_TIMESTAMP + INTERVAL '2 minutes',updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='FAILED'", id) == 0)
+        if (jdbc.update("UPDATE instagram_posts SET status='APPROVED',failure_note=NULL,scheduled_at=CURRENT_TIMESTAMP + INTERVAL '2 minutes',approval_notified_at=COALESCE(approval_notified_at,CURRENT_TIMESTAMP),updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='FAILED'", id) == 0)
             throw new IllegalArgumentException("Only failed posts can be retried.");
+    }
+
+    public Path ensureReelGenerated(long postId) {
+        Path existing = reelGenerator.getReelFile(postId);
+        if (existing != null && Files.isRegularFile(existing)) {
+            return existing;
+        }
+        PostDetail detail = DataAccessUtils.singleResult(jdbc.query(
+            "SELECT id,title,image_heading,image_subheading,caption FROM instagram_posts WHERE id=?",
+            (r,n) -> new PostDetail(r.getLong(1),r.getString(2),r.getString(3),r.getString(4),r.getString(5)), postId));
+        if (detail == null) {
+            throw new IllegalArgumentException("Post not found for Reel generation: " + postId);
+        }
+        return reelGenerator.generateReel(detail.id(), detail.title(), detail.heading(), detail.subheading(), detail.caption());
+    }
+
+    public Path publicReelFile(long postId) {
+        Integer allowed = DataAccessUtils.singleResult(jdbc.query(
+            "SELECT 1 FROM instagram_posts WHERE id=? AND COALESCE(media_type,'IMAGE')='REEL' AND status IN ('PENDING_APPROVAL','APPROVED','PUBLISHING','PUBLISHED','FAILED')",
+            (r,n) -> r.getInt(1), postId));
+        if (allowed == null) return null;
+        Path existing = reelGenerator.getReelFile(postId);
+        return existing != null && Files.isRegularFile(existing) ? existing : null;
     }
 
     public byte[] image(long id) {
@@ -229,7 +255,7 @@ public class InstagramAutomationService {
 
     private byte[] renderImage(Card card) {
         String heading = card.heading() == null || card.heading().isBlank() ? "SYSTEMCRAFT" : card.heading();
-        String subheading = card.subheading() == null || card.subheading().isBlank() ? "" : card.subheading();
+        String subheading = card.subheading() == null ? "" : card.subheading();
         BufferedImage image = new BufferedImage(1080,1080,BufferedImage.TYPE_INT_RGB);
         Graphics2D g = image.createGraphics();
         try {
@@ -283,42 +309,80 @@ public class InstagramAutomationService {
             Idea idea=IDEAS.get(Math.floorMod(offset+day*2+slot,IDEAS.size()));
             String caption=idea.caption()+"\n\nBuilding software or automation? Message SystemCraft with the workflow or product you want to improve.\n\n#SoftwareDevelopment #BackendEngineering #Automation #SystemCraft";
             jdbc.update("""
-                INSERT INTO instagram_posts(slot_key,title,image_heading,image_subheading,caption,scheduled_at,status)
-                VALUES(?,?,?,?,?,?,'PENDING_APPROVAL') ON CONFLICT(slot_key) DO NOTHING
+                INSERT INTO instagram_posts(slot_key,title,image_heading,image_subheading,caption,scheduled_at,status,media_type)
+                VALUES(?,?,?,?,?,?,'PENDING_APPROVAL','IMAGE') ON CONFLICT(slot_key) DO NOTHING
                 """,slotKey,idea.title(),idea.heading(),idea.subheading(),caption,at);
         }
     }
 
     private void publishDue() {
         List<Due> rows=jdbc.query("""
-            SELECT id,image_heading,image_subheading,caption FROM instagram_posts
+            SELECT id,image_heading,image_subheading,caption,COALESCE(media_type,'IMAGE') FROM instagram_posts
             WHERE status='APPROVED' AND approval_notified_at IS NOT NULL AND scheduled_at<=CURRENT_TIMESTAMP ORDER BY scheduled_at LIMIT 1
-            """,(r,n)->new Due(r.getLong(1),r.getString(2),r.getString(3),r.getString(4)));
+            """,(r,n)->new Due(r.getLong(1),r.getString(2),r.getString(3),r.getString(4),r.getString(5)));
         if(rows.isEmpty()) return;
         Due post=rows.get(0);
         if(jdbc.update("UPDATE instagram_posts SET status='PUBLISHING',updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='APPROVED'",post.id())==0) return;
         try {
             Account account=account();
-            String imageUrl = publicBaseUrl + "/api/public/social-card/" + post.id() + ".png";
-            LOG.info("Publishing Instagram post; postId={}, imageUrl={}", post.id(), imageUrl);
+            boolean isReel = "REEL".equalsIgnoreCase(post.mediaType());
             MultiValueMap<String,String> media=new LinkedMultiValueMap<>();
-            media.add("image_url",imageUrl);
             media.add("caption",post.caption());
             media.add("access_token",account.token());
+            if (isReel) {
+                ensureReelGenerated(post.id());
+                String reelUrl = publicBaseUrl + "/api/public/social-reel/" + post.id() + ".mp4";
+                LOG.info("Publishing Instagram Reel; postId={}, reelUrl={}", post.id(), reelUrl);
+                media.add("media_type", "REELS");
+                media.add("video_url", reelUrl);
+                media.add("share_to_feed", "true");
+            } else {
+                String imageUrl = publicBaseUrl + "/api/public/social-card/" + post.id() + ".png";
+                LOG.info("Publishing Instagram post; postId={}, imageUrl={}", post.id(), imageUrl);
+                media.add("image_url", imageUrl);
+            }
             Map<?,?> created=rest.postForObject(graph("/"+account.igId()+"/media"),new HttpEntity<>(media,headers()),Map.class);
             String container=created==null?null:(String)created.get("id");
             if(container==null||container.isBlank()) throw new IllegalStateException("Media container unavailable.");
+            if (isReel) {
+                waitForReelContainer(container, account.token());
+            }
             MultiValueMap<String,String> publish=new LinkedMultiValueMap<>();
             publish.add("creation_id",container); publish.add("access_token",account.token());
             Map<?,?> result=rest.postForObject(graph("/"+account.igId()+"/media_publish"),new HttpEntity<>(publish,headers()),Map.class);
             String mediaId=result==null?null:(String)result.get("id");
             if(mediaId==null||mediaId.isBlank()) throw new IllegalStateException("Published media id unavailable.");
             jdbc.update("UPDATE instagram_posts SET status='PUBLISHED',instagram_media_id=?,failure_note=NULL,updated_at=CURRENT_TIMESTAMP WHERE id=?",mediaId,post.id());
-            LOG.info("Instagram post published; postId={}",post.id());
+            LOG.info("Instagram post published; postId={}, mediaType={}",post.id(),post.mediaType());
+        } catch(InterruptedException e) {
+            Thread.currentThread().interrupt();
+            jdbc.update("UPDATE instagram_posts SET status='FAILED',failure_note='Publishing failed; check provider status before retrying.',updated_at=CURRENT_TIMESTAMP WHERE id=?",post.id());
+            LOG.warn("Instagram post publish interrupted; postId={}",post.id());
         } catch(Exception e) {
             jdbc.update("UPDATE instagram_posts SET status='FAILED',failure_note='Publishing failed; check provider status before retrying.',updated_at=CURRENT_TIMESTAMP WHERE id=?",post.id());
             LOG.error("Instagram post publish failed; postId={}, exceptionType={}",post.id(),e.getClass().getSimpleName());
         }
+    }
+
+    private void waitForReelContainer(String containerId, String accessToken) throws InterruptedException {
+        for (int attempt = 0; attempt < 24; attempt++) {
+            URI statusUri = UriComponentsBuilder.fromUriString("https://graph.facebook.com")
+                    .pathSegment(graphVersion, containerId)
+                    .queryParam("fields", "status_code")
+                    .queryParam("access_token", accessToken)
+                    .build().encode().toUri();
+            Map<?, ?> statusResp = rest.getForObject(statusUri, Map.class);
+            String code = statusResp == null || statusResp.get("status_code") == null
+                    ? "" : statusResp.get("status_code").toString();
+            if ("FINISHED".equalsIgnoreCase(code)) {
+                return;
+            }
+            if ("ERROR".equalsIgnoreCase(code) || "EXPIRED".equalsIgnoreCase(code)) {
+                throw new IllegalStateException("Instagram Reel container failed with status: " + code);
+            }
+            if (attempt < 23) Thread.sleep(5000L);
+        }
+        throw new IllegalStateException("Timed out waiting for Instagram Reel container to finish processing.");
     }
 
     private Account account() {
@@ -335,13 +399,13 @@ public class InstagramAutomationService {
             Object rawObj = row.get("instagram_accounts");
             String rawAccounts = rawObj == null ? "" : rawObj.toString();
             if (rawAccounts.isBlank()) rawAccounts = "[]";
-            List<Map<String, Object>> accounts =
-                mapper.readValue(rawAccounts, new TypeReference<List<Map<String, Object>>>() {});
-            Map<String, Object> firstAccount = accounts == null || accounts.isEmpty() ? null : accounts.get(0);
-            Object accountId = firstAccount == null ? null : firstAccount.get("id");
-            if (!(accountId instanceof String id) || id.isBlank()) {
+            var root = mapper.readTree(rawAccounts);
+            if (root == null || !root.isArray() || root.isEmpty()
+                    || !root.get(0).path("id").isTextual()
+                    || root.get(0).path("id").asText().isBlank()) {
                 throw new IllegalStateException("Instagram account missing.");
             }
+            String id = root.get(0).path("id").textValue();
             return new Account(token, id);
         } catch (Exception e) {
             throw new IllegalStateException("Unable to read encrypted Instagram connection.", e);
@@ -355,11 +419,12 @@ public class InstagramAutomationService {
     private int count(String state) { Integer n=jdbc.queryForObject("SELECT COUNT(*) FROM instagram_posts WHERE status=?",Integer.class,state); return n==null?0:n; }
 
     public record Overview(boolean connected,String instagramUsername,boolean publishingEnabled,boolean webhookConfigured,boolean telegramApprovalConfigured,int queuedCount,int pendingApprovalCount,int draftCount,int failedCount,List<Post> posts) {}
-    public record Post(long id,String title,String caption,OffsetDateTime scheduledAt,String status,String failureNote) {}
-    public record ApprovalPost(long id,String title,String heading,String subheading,String caption,OffsetDateTime scheduledAt) {}
-    public record Draft(String title,String imageHeading,String imageSubheading,String caption,OffsetDateTime scheduledAt) {}
+    public record Post(long id,String title,String caption,OffsetDateTime scheduledAt,String status,String failureNote,String mediaType) {}
+    public record ApprovalPost(long id,String title,String heading,String subheading,String caption,OffsetDateTime scheduledAt,String mediaType) {}
+    public record Draft(String title,String imageHeading,String imageSubheading,String caption,OffsetDateTime scheduledAt,String mediaType) {}
+    private record PostDetail(long id,String title,String heading,String subheading,String caption) {}
     private record Idea(String title,String heading,String subheading,String caption) {}
     private record Card(String heading,String subheading) {}
-    private record Due(long id,String heading,String subheading,String caption) {}
+    private record Due(long id,String heading,String subheading,String caption,String mediaType) {}
     private record Account(String token,String igId) {}
 }
