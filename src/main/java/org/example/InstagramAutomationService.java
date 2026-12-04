@@ -40,6 +40,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.util.LinkedMultiValueMap;
 import org.springframework.util.MultiValueMap;
 import org.springframework.web.client.RestTemplate;
+import org.springframework.web.client.RestClientResponseException;
 import org.springframework.web.util.UriComponentsBuilder;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -210,6 +211,22 @@ public class InstagramAutomationService {
     }
 
     public void retry(long id) {
+        String mediaType = DataAccessUtils.singleResult(jdbc.query(
+            "SELECT COALESCE(media_type,'IMAGE') FROM instagram_posts WHERE id=? AND status='FAILED'",
+            (r,n) -> r.getString(1), id));
+        if (mediaType == null) {
+            throw new IllegalArgumentException("Only failed posts can be retried.");
+        }
+        if ("REEL".equalsIgnoreCase(mediaType)) {
+            Path cachedReel = reelGenerator.getReelFile(id);
+            if (cachedReel != null) {
+                try {
+                    Files.deleteIfExists(cachedReel);
+                } catch (java.io.IOException e) {
+                    throw new IllegalStateException("Unable to invalidate the cached Reel before retrying.", e);
+                }
+            }
+        }
         if (jdbc.update("UPDATE instagram_posts SET status='APPROVED',failure_note=NULL,scheduled_at=CURRENT_TIMESTAMP + INTERVAL '2 minutes',approval_notified_at=COALESCE(approval_notified_at,CURRENT_TIMESTAMP),updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='FAILED'", id) == 0)
             throw new IllegalArgumentException("Only failed posts can be retried.");
     }
@@ -358,10 +375,22 @@ public class InstagramAutomationService {
             Thread.currentThread().interrupt();
             jdbc.update("UPDATE instagram_posts SET status='FAILED',failure_note='Publishing failed; check provider status before retrying.',updated_at=CURRENT_TIMESTAMP WHERE id=?",post.id());
             LOG.warn("Instagram post publish interrupted; postId={}",post.id());
+        } catch(RestClientResponseException e) {
+            jdbc.update("UPDATE instagram_posts SET status='FAILED',failure_note='Publishing failed; check provider status before retrying.',updated_at=CURRENT_TIMESTAMP WHERE id=?",post.id());
+            LOG.error("Instagram post publish failed; postId={}, status={}, responseBody={}",
+                post.id(), e.getStatusCode(), sanitizedMetaErrorBody(e.getResponseBodyAsString()));
         } catch(Exception e) {
             jdbc.update("UPDATE instagram_posts SET status='FAILED',failure_note='Publishing failed; check provider status before retrying.',updated_at=CURRENT_TIMESTAMP WHERE id=?",post.id());
             LOG.error("Instagram post publish failed; postId={}, exceptionType={}",post.id(),e.getClass().getSimpleName());
         }
+    }
+
+    private String sanitizedMetaErrorBody(String responseBody) {
+        if (responseBody == null || responseBody.isBlank()) return "(empty)";
+        String sanitized = responseBody
+            .replaceAll("(?i)(access(?:_|%5f)token\\s*[\"']?\\s*(?:=|:|%3d)\\s*[\"']?)[^&\\s,\"'}]+", "$1[REDACTED]")
+            .replaceAll("(?i)(Bearer\\s+)[A-Za-z0-9._~+/-]+=*", "$1[REDACTED]");
+        return sanitized.length() > 1000 ? sanitized.substring(0, 1000) + "…" : sanitized;
     }
 
     private void waitForReelContainer(String containerId, String accessToken) throws InterruptedException {

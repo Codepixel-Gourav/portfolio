@@ -124,7 +124,7 @@ public class ReelGeneratorService {
                 "-f", "concat", "-safe", "0", "-i", concatFile.toString(),
                 "-i", audioFile.toString(),
                 "-map", "0:v:0", "-map", "1:a:0",
-                "-vf", videoFilter, "-r", "15",
+                "-vf", videoFilter, "-r", "24",
                 "-c:v", "libx264", "-preset", "ultrafast", "-crf", "28", "-threads", "1",
                 "-pix_fmt", "yuv420p",
                 "-af", audioFilter, "-c:a", "aac",
