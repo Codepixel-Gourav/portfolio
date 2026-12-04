@@ -44,7 +44,7 @@ public class ReelGeneratorService {
     private static final String GEMINI_ENDPOINT =
         "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent";
     private static final String DEFAULT_MODEL = "gemini-2.5-flash";
-    private static final String DEFAULT_VOICE = "en-US-AndrewNeural";
+    private static final String DEFAULT_VOICE = "en-us";
     private static final String DEFAULT_OUTPUT_DIR = "/tmp/systemcraft-reels";
     private static final int WIDTH = 1080;
     private static final int HEIGHT = 1920;
@@ -80,6 +80,7 @@ public class ReelGeneratorService {
 
     public Path generateReel(long postId, String title, String heading, String subheading, String caption) {
         Path workDirectory = null;
+        boolean interruptedDuringVoiceover = false;
         try {
             Files.createDirectories(outputDirectory);
             workDirectory = Files.createTempDirectory(outputDirectory, ".reel-" + postId + "-");
@@ -88,16 +89,15 @@ public class ReelGeneratorService {
             String narration = narrationFor(script);
             Path audioFile = workDirectory.resolve("voiceover.mp3");
             try {
-                runProcess(List.of(
-                    "edge-tts", "--voice", voice, "--text", narration,
-                    "--write-media", audioFile.toString()
-                ), workDirectory, workDirectory.resolve("edge-tts.log"), Duration.ofMinutes(2));
-                if (!Files.isRegularFile(audioFile) || Files.size(audioFile) == 0) {
-                    throw new IOException("Edge TTS did not create an audio file.");
-                }
-            } catch (IOException e) {
-                LOG.warn("Edge TTS failed for postId={}; generating a silent audio track. message={}",
-                    postId, e.getMessage());
+                createVoiceover(narration, audioFile, workDirectory);
+            } catch (IOException | RuntimeException e) {
+                LOG.warn("espeak-ng voiceover failed for postId={}; generating a silent audio track. message={}",
+                    postId, e.getMessage(), e);
+                createSilentAudio(audioFile, workDirectory);
+            } catch (InterruptedException e) {
+                interruptedDuringVoiceover = true;
+                LOG.warn("espeak-ng voiceover was interrupted for postId={}; generating a silent audio track. message={}",
+                    postId, e.getMessage(), e);
                 createSilentAudio(audioFile, workDirectory);
             }
 
@@ -135,6 +135,7 @@ public class ReelGeneratorService {
 
             Path reelFile = getOutputFile(postId);
             moveIntoPlace(temporaryReel, reelFile);
+            if (interruptedDuringVoiceover) Thread.currentThread().interrupt();
             return reelFile;
         } catch (IOException e) {
             throw new IllegalStateException(
@@ -399,6 +400,27 @@ public class ReelGeneratorService {
         ), workDirectory, workDirectory.resolve("silent-audio.log"), Duration.ofMinutes(1));
         if (!Files.isRegularFile(audioFile) || Files.size(audioFile) == 0) {
             throw new IOException("FFmpeg did not create the fallback audio file.");
+        }
+    }
+
+    private void createVoiceover(String narration, Path audioFile, Path workDirectory)
+            throws IOException, InterruptedException {
+        Path wavFile = workDirectory.resolve("voiceover.wav");
+        runProcess(List.of(
+            "espeak-ng", "-v", voice, "-w", wavFile.toString(), narration
+        ), workDirectory, workDirectory.resolve("espeak-ng.log"), Duration.ofMinutes(2));
+        if (!Files.isRegularFile(wavFile) || Files.size(wavFile) == 0) {
+            throw new IOException("espeak-ng did not create a WAV audio file.");
+        }
+
+        runProcess(List.of(
+            "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+            "-i", wavFile.toString(), "-vn", "-ac", "1", "-ar", "44100",
+            "-af", "loudnorm=I=-16:TP=-1.5:LRA=11",
+            "-c:a", "libmp3lame", "-q:a", "4", audioFile.toString()
+        ), workDirectory, workDirectory.resolve("voiceover-ffmpeg.log"), Duration.ofMinutes(1));
+        if (!Files.isRegularFile(audioFile) || Files.size(audioFile) == 0) {
+            throw new IOException("FFmpeg did not create the normalized voiceover audio file.");
         }
     }
 

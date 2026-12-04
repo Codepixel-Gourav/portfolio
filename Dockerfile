@@ -11,9 +11,7 @@ FROM eclipse-temurin:21-jre-jammy AS runtime
 
 WORKDIR /app
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ffmpeg python3 python3-pip ca-certificates \
-    && pip3 install --no-cache-dir --upgrade pip \
-    && pip3 install --no-cache-dir --break-system-packages edge-tts \
+    && apt-get install -y --no-install-recommends ffmpeg espeak-ng ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
 ENV JAVA_TOOL_OPTIONS="-Djava.awt.headless=true"
