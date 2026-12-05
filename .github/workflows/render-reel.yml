@@ -15,10 +15,14 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: render-reel-${{ inputs.post_id }}
+  cancel-in-progress: true
+
 jobs:
   render:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 8
     steps:
       - name: Check out source
         uses: actions/checkout@v4
@@ -34,6 +38,7 @@ jobs:
           python-version: "3.12"
 
       - name: Install rendering tools
+        timeout-minutes: 4
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends ffmpeg espeak-ng
@@ -51,10 +56,12 @@ jobs:
           python -m json.tool reel-renderer/storyboard.json > /dev/null
 
       - name: Render Reel
+        timeout-minutes: 2
         run: npm run render
         working-directory: reel-renderer
 
       - name: Verify Reel format
+        timeout-minutes: 1
         run: |
           ffprobe -v error -select_streams v:0 \
             -show_entries stream=width,height,r_frame_rate -of json reel.mp4 \
@@ -62,6 +69,7 @@ jobs:
         working-directory: reel-renderer
 
       - name: Upload Reel and send approval preview
+        timeout-minutes: 1
         env:
           POST_ID: ${{ inputs.post_id }}
           REEL_RENDER_SECRET: ${{ secrets.REEL_RENDER_SECRET }}
@@ -74,7 +82,9 @@ jobs:
             echo "REEL_RENDER_SECRET is not configured" >&2
             exit 1
           fi
-          curl --fail-with-body --silent --show-error --retry 2 \
+          echo "[4/4] Sending callback..."
+          curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 50 \
+            --retry 1 --retry-max-time 55 \
             -X POST \
             -H "X-Reel-Secret: $REEL_RENDER_SECRET" \
             -H "Content-Type: video/mp4" \

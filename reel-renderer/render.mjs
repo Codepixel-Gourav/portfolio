@@ -9,6 +9,7 @@ const rendererDir = path.dirname(fileURLToPath(import.meta.url));
 const storyboardPath = path.join(rendererDir, "storyboard.json");
 const outputPath = path.join(rendererDir, "reel.mp4");
 const frameRate = 24;
+const captureFrameRate = 12;
 const allowedVisualTypes = new Set([
   "flow_diagram", "code_card", "metric_bar", "before_after", "checklist", "big_takeaway",
 ]);
@@ -24,7 +25,7 @@ const hindiCreatorWords = new Set([
   "wali", "wahan", "yahan", "ye",
 ]);
 
-function run(command, args, timeoutMs = 60_000) {
+function run(command, args, timeoutMs = 45_000) {
   return new Promise((resolve, reject) => {
     const child = spawn(command, args, { stdio: ["ignore", "pipe", "pipe"] });
     let stdout = "";
@@ -54,18 +55,41 @@ function run(command, args, timeoutMs = 60_000) {
   });
 }
 
-function waitForChild(child) {
+function waitForChild(child, timeoutMs = 120_000) {
   return new Promise((resolve, reject) => {
     let stderr = "";
+    let settled = false;
+    const finish = (error) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (error) reject(error);
+      else resolve();
+    };
+    const timer = setTimeout(() => {
+      child.kill("SIGKILL");
+      finish(new Error(`ffmpeg timed out after ${Math.round(timeoutMs / 1000)} seconds.`));
+    }, timeoutMs);
     child.stderr.setEncoding("utf8").on("data", (chunk) => {
       stderr = (stderr + chunk).slice(-4000);
     });
-    child.on("error", reject);
+    child.on("error", (error) => finish(error));
     child.on("close", (code) => {
-      if (code === 0) resolve();
-      else reject(new Error(`ffmpeg exited with code ${code}: ${stderr}`));
+      if (code === 0) finish();
+      else finish(new Error(`ffmpeg exited with code ${code}: ${stderr}`));
     });
   });
+}
+
+function withTimeout(promise, timeoutMs, description) {
+  let timer;
+  return Promise.race([
+    promise,
+    new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error(`${description} timed out after ${timeoutMs / 1000} seconds.`)),
+        timeoutMs);
+    }),
+  ]).finally(() => clearTimeout(timer));
 }
 
 function wordCount(text) {
@@ -175,7 +199,7 @@ async function synthesizeWithEdgeTts(scene, audioPath, boundaryPath) {
     "        json.dump(boundaries, output)",
     "asyncio.run(main())",
   ].join("\n");
-  await run("python3", ["-c", program, scene.narration, voice, rate, audioPath, boundaryPath], 60_000);
+  await run("python3", ["-c", program, scene.narration, voice, rate, audioPath, boundaryPath], 20_000);
   if ((await stat(audioPath)).size === 0) throw new Error("edge-tts created an empty audio file.");
   return JSON.parse(await readFile(boundaryPath, "utf8"));
 }
@@ -187,7 +211,7 @@ async function synthesizeWithGtts(scene, audioPath) {
     "from gtts import gTTS",
     "gTTS(sys.argv[1], lang=sys.argv[2], tld='co.in').save(sys.argv[3])",
   ].join("; ");
-  await run("python3", ["-c", program, scene.narration, language, audioPath], 45_000);
+  await run("python3", ["-c", program, scene.narration, language, audioPath], 15_000);
   if ((await stat(audioPath)).size === 0) throw new Error("gTTS created an empty audio file.");
 }
 
@@ -214,14 +238,14 @@ async function generateNarration(scene, index, workDir) {
       const voice = isHindiNarration(scene.narration) ? "hi" : "en-us";
       let spokenWav = `${prefix}-espeak.wav`;
       try {
-        await run("espeak-ng", ["-v", voice, "-w", spokenWav, scene.narration], 30_000);
+        await run("espeak-ng", ["-v", voice, "-w", spokenWav, scene.narration], 10_000);
       } catch (espeakError) {
         if (voice === "en-us") {
           throw new Error(`All voice providers failed for scene ${index + 1}: ${espeakError.message}`);
         }
         spokenWav = `${prefix}-espeak-en.wav`;
         try {
-          await run("espeak-ng", ["-v", "en-us", "-w", spokenWav, scene.narration], 30_000);
+          await run("espeak-ng", ["-v", "en-us", "-w", spokenWav, scene.narration], 10_000);
         } catch (englishEspeakError) {
           throw new Error(`All voice providers failed for scene ${index + 1}: ${englishEspeakError.message}`);
         }
@@ -267,13 +291,23 @@ async function main() {
   const workDir = await mkdtemp(path.join(rendererDir, ".render-work-"));
   let browser;
   try {
+    console.log("[1/4] Synthesizing audio...");
     const audioScenes = [];
-    for (let index = 0; index < storyboard.scenes.length; index += 1) {
-      const audio = await generateNarration(storyboard.scenes[index], index, workDir);
-      audioScenes.push(audio);
-      storyboard.scenes[index].durationMs = audio.durationMs;
-      storyboard.scenes[index].wordTimings = audio.wordTimings;
-    }
+    let nextScene = 0;
+    const workers = Array.from({ length: Math.min(4, storyboard.scenes.length) }, async () => {
+      while (nextScene < storyboard.scenes.length) {
+        const index = nextScene;
+        nextScene += 1;
+        const audio = await generateNarration(storyboard.scenes[index], index, workDir);
+        audioScenes[index] = audio;
+        storyboard.scenes[index].durationMs = audio.durationMs;
+        storyboard.scenes[index].wordTimings = audio.wordTimings;
+        console.log(`  Audio ready for scene ${index + 1}/${storyboard.scenes.length}`);
+      }
+    });
+    const workerResults = await Promise.allSettled(workers);
+    const workerFailure = workerResults.find((result) => result.status === "rejected");
+    if (workerFailure) throw workerFailure.reason;
 
     const concatList = path.join(workDir, "audio-scenes.txt");
     await writeFile(concatList, audioScenes.map(({ wavPath }) =>
@@ -295,17 +329,28 @@ async function main() {
     browser = await chromium.launch({
       headless: true,
       args: ["--no-sandbox", "--disable-dev-shm-usage"],
+      timeout: 15_000,
     });
     const page = await browser.newPage({
       viewport: { width: 1080, height: 1920 },
       deviceScaleFactor: 1,
     });
-    await page.goto(pathToFileURL(path.join(rendererDir, "template.html")).href);
-    await page.evaluate((value) => window.__SET_STORYBOARD__(value), storyboard);
+    page.setDefaultTimeout(10_000);
+    page.setDefaultNavigationTimeout(15_000);
+    await page.goto(pathToFileURL(path.join(rendererDir, "template.html")).href, {
+      waitUntil: "load",
+      timeout: 15_000,
+    });
+    await withTimeout(
+      page.evaluate((value) => window.__SET_STORYBOARD__(value), storyboard),
+      10_000,
+      "Initializing Reel template",
+    );
 
+    console.log(`[2/4] Rendering frames at ${captureFrameRate} FPS...`);
     const output = spawn("ffmpeg", [
       "-hide_banner", "-loglevel", "error", "-y",
-      "-f", "image2pipe", "-vcodec", "mjpeg", "-framerate", String(frameRate), "-i", "pipe:0",
+      "-f", "image2pipe", "-vcodec", "mjpeg", "-framerate", String(captureFrameRate), "-i", "pipe:0",
       "-i", audioPath,
       "-f", "lavfi", "-i",
       `sine=frequency=55:sample_rate=44100:duration=${totalDuration}:amplitude=1,volume=-25dB,tremolo=f=0.75:d=0.2`,
@@ -319,14 +364,28 @@ async function main() {
     ], { stdio: ["pipe", "ignore", "pipe"] });
     let ffmpegError;
     const ffmpegDone = waitForChild(output).catch((error) => { ffmpegError = error; });
-    const frameCount = Math.ceil(totalDuration * frameRate) + 2;
+    const frameCount = Math.ceil(totalDuration * captureFrameRate) + 2;
+    console.log("[3/4] Encoding MP4 at 24 FPS while frames stream...");
     try {
       for (let frame = 0; frame < frameCount; frame += 1) {
         if (ffmpegError) throw ffmpegError;
-        const timeMs = frame * 1000 / frameRate;
-        await page.evaluate((currentTime) => window.__SET_TIME__(currentTime), timeMs);
-        const image = await page.screenshot({ type: "jpeg", quality: 88, animations: "disabled" });
-        if (!output.stdin.write(image)) await waitForDrain(output.stdin);
+        const timeMs = frame * 1000 / captureFrameRate;
+        await withTimeout(
+          page.evaluate((currentTime) => window.__SET_TIME__(currentTime), timeMs),
+          10_000,
+          `Updating frame ${frame + 1}`,
+        );
+        const image = await withTimeout(
+          page.screenshot({ type: "jpeg", quality: 82, animations: "disabled", timeout: 10_000 }),
+          12_000,
+          `Capturing frame ${frame + 1}`,
+        );
+        if (!output.stdin.write(image)) {
+          await withTimeout(waitForDrain(output.stdin), 30_000, "Waiting for FFmpeg input");
+        }
+        if ((frame + 1) % Math.max(1, Math.floor(frameCount / 4)) === 0 || frame + 1 === frameCount) {
+          console.log(`  Frames ${frame + 1}/${frameCount}`);
+        }
       }
       output.stdin.end();
       await ffmpegDone;
@@ -339,7 +398,7 @@ async function main() {
     }
     const outputStats = await stat(outputPath);
     if (outputStats.size === 0) throw new Error("FFmpeg created an empty Reel.");
-    console.log(`Rendered ${frameCount} frames at ${frameRate} FPS to ${outputPath}`);
+    console.log(`Rendered ${frameCount} captured frames at ${captureFrameRate} FPS, encoded at ${frameRate} FPS to ${outputPath}`);
   } finally {
     if (browser) await browser.close();
     await rm(workDir, { recursive: true, force: true });
