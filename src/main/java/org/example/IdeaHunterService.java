@@ -34,7 +34,7 @@ public class IdeaHunterService {
     private static final ZoneId INDIA = ZoneId.of("Asia/Kolkata");
     private static final String GEMINI_ENDPOINT =
         "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent";
-    private static final String DEFAULT_MODEL = "gemini-2.5-flash";
+    private static final String DEFAULT_MODEL = "gemini-3.5-flash-lite";
     private static final int GEMINI_ATTEMPTS = 3;
     private static final List<FallbackIdea> FALLBACK_IDEAS = List.of(
         new FallbackIdea("REEL", "The lead form nobody finishes", "FIX THE LEAD FORM",

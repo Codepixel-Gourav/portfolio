@@ -46,7 +46,7 @@ public class ReelGeneratorService {
     private static final Logger LOG = LoggerFactory.getLogger(ReelGeneratorService.class);
     private static final String GEMINI_ENDPOINT =
         "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent";
-    private static final String DEFAULT_MODEL = "gemini-2.5-flash";
+    private static final String DEFAULT_MODEL = "gemini-3.5-flash-lite";
     private static final String DEFAULT_VOICE = "en-us";
     private static final String DEFAULT_OUTPUT_DIR = "/tmp/systemcraft-reels";
     private static final int WIDTH = 1080;
