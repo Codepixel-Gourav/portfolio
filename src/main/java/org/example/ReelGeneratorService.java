@@ -262,7 +262,7 @@ public class ReelGeneratorService {
             }
             if (!STORY_LAYOUTS.contains(layout) || layout.equals(previousLayout)
                     || headline.isBlank() || points.isEmpty()
-                    || wordCount(narration) < 10 || wordCount(narration) > 15) {
+                    || wordCount(narration) < 5 || wordCount(narration) > 10) {
                 throw new IllegalArgumentException("Gemini storyboard contains an incomplete or repetitive scene.");
             }
             String tone = cleanText(scene.path("tone").asText("warm"), 16).toLowerCase(Locale.ROOT);
@@ -301,33 +301,24 @@ public class ReelGeneratorService {
 
         MotionScene hook = fallbackScene("hook", "bright", "quick", headingPhrase,
             List.of(titlePhrase, subheadingPhrase),
-            "Start with " + titlePhrase + ". " + headingPhrase
-                + " shows why this topic deserves a closer look.");
+            "Suno, " + titlePhrase + " ka scene samajhte hain.");
         List<MotionScene> middleCandidates = List.of(
             fallbackScene("stat", "cool", "linger", subheadingPhrase, List.of(firstPoint, secondPoint),
-                "The key signal is " + subheadingPhrase + "; it puts " + titlePhrase
-                    + " in clear context."),
+                "Dekho, " + firstPoint + " yahan kaam aata hai."),
             fallbackScene("compare", "dark", "steady", titlePhrase, List.of(firstPoint, headingPhrase),
-                "Compare " + titlePhrase + " with " + headingPhrase
-                    + "; check what the supplied caption actually supports."),
+                "Agar " + titlePhrase + ", toh pehle ye check karo."),
             fallbackScene("steps", "warm", "quick", headingPhrase, List.of(firstPoint, secondPoint, thirdPoint),
-                "First, " + firstPoint + ". Next, " + secondPoint + ". Then revisit "
-                    + titlePhrase + " for meaning."),
+                "Bas " + firstPoint + ", phir process smooth chalega."),
             fallbackScene("showcase", "cool", "linger", titlePhrase, List.of(subheadingPhrase, thirdPoint),
-                "Picture " + titlePhrase + " through " + subheadingPhrase
-                    + "; the visual should make that connection clear."),
+                "Yahin " + headingPhrase + " kaam aata hai."),
             fallbackScene("callout", "bright", "linger", firstPoint, List.of(headingPhrase, secondPoint),
-                "The caption points to " + firstPoint + "; connect that detail back to "
-                    + headingPhrase + " for viewers."),
+                "Aap bhi " + secondPoint + " try karke dekho."),
             fallbackScene("stat", "dark", "steady", secondPoint, List.of(thirdPoint, subheadingPhrase),
-                "Keep " + secondPoint + " in focus; it gives " + titlePhrase
-                    + " its clearest takeaway."),
+                "Chhota sa change, aur kaafi kam tension."),
             fallbackScene("compare", "warm", "quick", thirdPoint, List.of(subheadingPhrase, firstPoint),
-                "Set " + thirdPoint + " beside " + subheadingPhrase
-                    + "; the source details show where they meet."),
+                "Is idea ko apne workflow mein test karke dekho."),
             fallbackScene("steps", "cool", "linger", secondPoint, List.of(headingPhrase, thirdPoint),
-                "Follow " + headingPhrase + " with " + thirdPoint
-                    + "; those details shape the next useful question.")
+                "Ek baar " + thirdPoint + " try karo.")
         );
         int sceneCount = captionPoints.size() >= 3 ? 10 : captionPoints.size() == 2 ? 9 : 8;
         int start = Math.floorMod((title + heading + subheading + caption).hashCode(), middleCandidates.size());
@@ -338,29 +329,19 @@ public class ReelGeneratorService {
         }
         scenes.add(fallbackScene("cta", "warm", "steady", "Keep exploring " + titlePhrase,
             List.of(headingPhrase, firstPoint),
-            "Carry " + headingPhrase + " forward; ask what " + firstPoint
-                + " means in this exact context."));
+            "Aapke workflow mein ye chalega? Comment karke batao."));
         return new MotionStoryboard(topic, List.copyOf(scenes));
     }
 
     private MotionScene fallbackScene(String layout, String tone, String pace, String headline,
                                       List<String> points, String narration) {
-        String safeNarration = fitNarration(narration, headline, String.join(" ", points));
+        String safeNarration = cleanText(narration, 500);
+        if (wordCount(safeNarration) < 5 || wordCount(safeNarration) > 10) {
+            throw new IllegalStateException("Fallback Reel narration must contain five to ten spoken words.");
+        }
         return new MotionScene(layout, tone, pace, cleanText(headline, 100),
             points.stream().filter(point -> !point.isBlank()).map(point -> cleanText(point, 110))
                 .distinct().limit(3).toList(), safeNarration);
-    }
-
-    private String fitNarration(String narration, String headline, String points) {
-        List<String> words = new ArrayList<>(List.of(cleanText(narration, 500).split("\\s+")));
-        if (words.size() == 1 && words.get(0).isBlank()) words.clear();
-        if (words.size() > 15) words = new ArrayList<>(words.subList(0, 15));
-        String[] context = shortPhrase(firstNonBlank(points, headline), 4).split("\\s+");
-        int contextIndex = 0;
-        while (words.size() < 10) {
-            words.add(context[contextIndex++ % context.length]);
-        }
-        return String.join(" ", words);
     }
 
     private List<String> extractContentPoints(String caption) {
@@ -388,12 +369,16 @@ public class ReelGeneratorService {
         return """
             Create an original vertical video storyboard for the exact subject described in the supplied fields.
             This is a general topic-to-video generator: do not assume the subject is software, engineering, automation, or a product.
+            Write spoken narration like a warm, engaging Indian creator talking naturally to the camera in conversational
+            Hinglish: Hindi conversational phrasing with familiar English terms where they fit. Use Roman script, short
+            complete lines, and punctuation for natural pauses. Keep each line to 5-10 spoken words so it can be delivered
+            clearly and unhurriedly. Avoid formal language, robotic or meta phrases, filler, and long compound sentences.
             Choose the visual tone, rhythm, and scene sequence to fit this subject; vary layouts and avoid repeated boilerplate.
             Return only JSON shaped as {"scenes":[{"layout":"hook","tone":"bright","pace":"quick","headline":"...","supportingPoints":["..."],"narration":"..."}]}.
             Create 8 to 10 scenes, opening with a hook and closing with a topic-specific CTA. Each scene must use a different
             layout from its immediate neighbors, have one crisp headline,
-            one to three short supporting points, and one conversational narration sentence of 10 to 15 spoken words.
-            Set pace to quick, steady, or linger to guide each beat's 3.5-5.5 second timing.
+            one to three short supporting points, and one conversational narration line of 5 to 10 spoken words.
+            Set pace to quick, steady, or linger as a gentle delivery hint, not a fixed scene duration.
             Choose layouts only from hook, stat, compare, steps, showcase, callout, cta. Use a stat layout only for a supplied
             verifiable number or as a clearly labeled key signal; never invent metrics, sources, outcomes, or claims.
             Make every line directly specific to the title, heading, subheading, or caption. Preserve the user's language and names.

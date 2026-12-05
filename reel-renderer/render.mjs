@@ -9,11 +9,18 @@ const rendererDir = path.dirname(fileURLToPath(import.meta.url));
 const storyboardPath = path.join(rendererDir, "storyboard.json");
 const outputPath = path.join(rendererDir, "reel.mp4");
 const frameRate = 24;
-const minBeatSeconds = 3.5;
-const maxBeatSeconds = 5.5;
 const allowedLayouts = new Set(["hook", "stat", "compare", "steps", "showcase", "callout", "cta"]);
 const allowedTones = new Set(["warm", "cool", "dark", "bright"]);
-const paceSeconds = { quick: 3.9, steady: 4.5, linger: 5.2 };
+const allowedPaces = new Set(["quick", "steady", "linger"]);
+const paceRates = { quick: "-4%", steady: "-8%", linger: "-12%" };
+const hindiCreatorWords = new Set([
+  "aap", "aapka", "aapke", "aapki", "ab", "agar", "apne", "bahut", "bas", "batao",
+  "bhi", "chahiye", "dekho", "hai", "hain", "hoga", "hogi", "hota", "hoti", "isliye",
+  "jab", "ka", "kaise", "kar", "karo", "karna", "ke", "ki", "ko", "koi", "kyun",
+  "liye", "lo", "mat", "mein", "nahi", "par", "phir", "raha", "rahe", "rahi", "sakta",
+  "sakti", "samajh", "samjho", "se", "socho", "suno", "tab", "toh", "wala", "waale",
+  "wali", "wahan", "yahan", "ye",
+]);
 
 function run(command, args, timeoutMs = 60_000) {
   return new Promise((resolve, reject) => {
@@ -73,14 +80,14 @@ function validateStoryboard(value) {
   let previousLayout = "";
   value.scenes.forEach((scene, index) => {
     if (!allowedLayouts.has(scene.layout) || scene.layout === previousLayout
-        || !allowedTones.has(scene.tone) || !Object.hasOwn(paceSeconds, scene.pace) || !scene.headline?.trim()
+        || !allowedTones.has(scene.tone) || !allowedPaces.has(scene.pace) || !scene.headline?.trim()
         || !Array.isArray(scene.supportingPoints) || scene.supportingPoints.length < 1
         || scene.supportingPoints.length > 3 || !scene.narration?.trim()) {
       throw new Error(`Storyboard scene ${index + 1} is incomplete or repetitive.`);
     }
     const words = wordCount(scene.narration);
-    if (words < 10 || words > 15) {
-      throw new Error(`Scene ${index + 1} narration must contain 10 to 15 words.`);
+    if (words < 5 || words > 10) {
+      throw new Error(`Scene ${index + 1} narration must contain 5 to 10 words.`);
     }
     previousLayout = scene.layout;
   });
@@ -88,6 +95,13 @@ function validateStoryboard(value) {
 
 function hasDevanagari(text) {
   return /[\u0900-\u097f]/u.test(text);
+}
+
+function isHindiNarration(text) {
+  if (hasDevanagari(text)) return true;
+  const words = text.toLocaleLowerCase("en-IN").match(/[a-z]+/gu) || [];
+  const hindiWords = words.filter((word) => hindiCreatorWords.has(word)).length;
+  return hindiWords >= 2 || (hindiWords === 1 && words.length <= 6);
 }
 
 function approximateWordTimings(text, durationMs) {
@@ -105,20 +119,6 @@ function approximateWordTimings(text, durationMs) {
     cursor += speechDuration * weights[index] / totalWeight;
     return { text, startMs, endMs: Math.min(durationMs, cursor) };
   });
-}
-
-function atempoFilter(factor) {
-  const filters = [];
-  while (factor < 0.5) {
-    filters.push("atempo=0.5");
-    factor /= 0.5;
-  }
-  while (factor > 2) {
-    filters.push("atempo=2");
-    factor /= 2;
-  }
-  filters.push(`atempo=${factor.toFixed(5)}`);
-  return filters.join(",");
 }
 
 function edgeWordTimings(boundaries, sourceDuration, durationMs) {
@@ -149,13 +149,14 @@ async function probeDuration(filePath) {
 }
 
 async function synthesizeWithEdgeTts(scene, audioPath, boundaryPath) {
-  const voice = hasDevanagari(scene.narration) ? "hi-IN-MadhurNeural" : "en-IN-NeerjaNeural";
+  const voice = isHindiNarration(scene.narration) ? "hi-IN-MadhurNeural" : "en-IN-PrabhatNeural";
+  const rate = paceRates[scene.pace] || paceRates.steady;
   const program = [
     "import asyncio, json, sys",
     "import edge_tts",
     "async def main():",
-    "    text, voice, audio_path, boundary_path = sys.argv[1:5]",
-    "    communicator = edge_tts.Communicate(text, voice)",
+    "    text, voice, rate, audio_path, boundary_path = sys.argv[1:6]",
+    "    communicator = edge_tts.Communicate(text, voice, rate=rate, pitch='+2Hz')",
     "    boundaries = []",
     "    with open(audio_path, 'wb') as audio:",
     "        async for part in communicator.stream():",
@@ -167,13 +168,13 @@ async function synthesizeWithEdgeTts(scene, audioPath, boundaryPath) {
     "        json.dump(boundaries, output)",
     "asyncio.run(main())",
   ].join("\n");
-  await run("python3", ["-c", program, scene.narration, voice, audioPath, boundaryPath], 60_000);
+  await run("python3", ["-c", program, scene.narration, voice, rate, audioPath, boundaryPath], 60_000);
   if ((await stat(audioPath)).size === 0) throw new Error("edge-tts created an empty audio file.");
   return JSON.parse(await readFile(boundaryPath, "utf8"));
 }
 
 async function synthesizeWithGtts(scene, audioPath) {
-  const language = hasDevanagari(scene.narration) ? "hi" : "en";
+  const language = isHindiNarration(scene.narration) ? "hi" : "en";
   const program = [
     "import sys",
     "from gtts import gTTS",
@@ -203,7 +204,7 @@ async function generateNarration(scene, index, workDir) {
     } catch (gttsError) {
       console.warn(`gTTS failed for scene ${index + 1}; trying espeak-ng: ${gttsError.message}`);
       await rm(mp3Path, { force: true });
-      const voice = hasDevanagari(scene.narration) ? "hi" : "en-us";
+      const voice = isHindiNarration(scene.narration) ? "hi" : "en-us";
       let spokenWav = `${prefix}-espeak.wav`;
       try {
         await run("espeak-ng", ["-v", voice, "-w", spokenWav, scene.narration], 30_000);
@@ -230,22 +231,18 @@ async function generateNarration(scene, index, workDir) {
     "-af", "loudnorm=I=-16:TP=-1.5:LRA=11",
     "-ar", "44100", "-ac", "2", "-c:a", "pcm_s16le", wavPath,
   ]);
-  let duration = await probeDuration(wavPath);
-  const requestedDuration = paceSeconds[scene.pace];
-  const targetDuration = Math.max(minBeatSeconds, Math.min(maxBeatSeconds, requestedDuration));
-  if (Math.abs(targetDuration - duration) > 0.04) {
-    const adjustedPath = `${prefix}-paced.wav`;
-    await run("ffmpeg", [
-      "-hide_banner", "-loglevel", "error", "-y", "-i", wavPath,
-      "-af", atempoFilter(duration / targetDuration),
-      "-ar", "44100", "-ac", "2", "-c:a", "pcm_s16le", adjustedPath,
-    ]);
-    wavPath = adjustedPath;
-    duration = await probeDuration(wavPath);
-  }
+  const speechDurationMs = (await probeDuration(wavPath)) * 1000;
+  const paddedPath = `${prefix}-padded.wav`;
+  await run("ffmpeg", [
+    "-hide_banner", "-loglevel", "error", "-y", "-i", wavPath,
+    "-af", "apad=pad_dur=0.22",
+    "-ar", "44100", "-ac", "2", "-c:a", "pcm_s16le", paddedPath,
+  ]);
+  wavPath = paddedPath;
+  const duration = await probeDuration(wavPath);
   const durationMs = duration * 1000;
-  const timings = edgeWordTimings(boundaries, edgeSourceDuration, durationMs)
-    || approximateWordTimings(scene.narration, durationMs);
+  const timings = edgeWordTimings(boundaries, edgeSourceDuration, speechDurationMs)
+    || approximateWordTimings(scene.narration, speechDurationMs);
   return { wavPath, duration, durationMs, wordTimings: timings };
 }
 

@@ -36,10 +36,10 @@ class ReelGeneratorServiceTest {
         assertEquals("cta", storyboard.path("scenes").get(7).path("layout").asText());
         assertTrue(storyboard.path("scenes").get(0).path("headline").asText().contains("Secure"));
         assertTrue(storyboard.path("scenes").get(0).path("supportingPoints").isArray());
-        assertTrue(storyboard.path("scenes").get(0).path("narration").asText().contains("OAuth"));
+        assertTrue(storyboard.path("scenes").get(0).path("narration").asText().startsWith("Suno,"));
         for (JsonNode scene : storyboard.path("scenes")) {
             int words = scene.path("narration").asText().trim().split("\\s+").length;
-            assertTrue(words >= 10 && words <= 15);
+            assertTrue(words >= 5 && words <= 10);
             assertTrue(scene.path("supportingPoints").size() >= 1);
             assertTrue(scene.path("pace").isTextual());
         }
