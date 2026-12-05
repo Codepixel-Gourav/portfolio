@@ -1,6 +1,8 @@
 package org.example;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.core.json.JsonReadFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
@@ -52,8 +54,8 @@ public class ReelGeneratorService {
     private static final int WIDTH = 1080;
     private static final int HEIGHT = 1920;
     private static final long MAX_REEL_UPLOAD_BYTES = 100L * 1024L * 1024L;
-    private static final Set<String> STORY_LAYOUTS =
-        Set.of("hook", "stat", "compare", "steps", "showcase", "callout", "cta");
+    private static final Set<String> STORY_VISUAL_TYPES =
+        Set.of("flow_diagram", "code_card", "metric_bar", "before_after", "checklist", "big_takeaway");
     private static final Set<String> STORY_TONES = Set.of("warm", "cool", "dark", "bright");
     private static final Set<String> STORY_PACES = Set.of("quick", "steady", "linger");
 
@@ -229,8 +231,8 @@ public class ReelGeneratorService {
                 geminiModel, e.getStatusCode().value(), geminiErrorBody(e.getResponseBodyAsString()));
             return fallbackStoryboard(title, heading, subheading, caption);
         } catch (RestClientException | JsonProcessingException | IllegalArgumentException e) {
-            LOG.warn("Gemini Motion-UI storyboard generation failed; using topic-matched fallback. exceptionType={}",
-                e.getClass().getSimpleName());
+            LOG.warn("Gemini storyboard generation or parsing failed; using structured fallback. model={}, "
+                + "exceptionType={}, message={}", geminiModel, e.getClass().getName(), e.getMessage(), e);
             return fallbackStoryboard(title, heading, subheading, caption);
         }
     }
@@ -245,8 +247,7 @@ public class ReelGeneratorService {
 
     private String geminiErrorBody(String responseBody) {
         if (responseBody == null || responseBody.isBlank()) return "(empty)";
-        String sanitized = responseBody.replaceAll("[\\r\\n\\t]+", " ").trim();
-        return sanitized.length() > 1000 ? sanitized.substring(0, 1000) + "…" : sanitized;
+        return responseBody.replaceAll("[\\r\\n\\t]+", " ").trim();
     }
 
     private MotionStoryboard parseMotionStoryboard(JsonNode response, String title, String heading,
@@ -257,158 +258,175 @@ public class ReelGeneratorService {
         if (responseText == null || !responseText.isTextual()) {
             throw new IllegalArgumentException("Gemini response did not contain a storyboard.");
         }
-        JsonNode storyboardNode = mapper.readTree(responseText.textValue());
+        String json = extractJsonObject(responseText.textValue());
+        ObjectMapper lenientMapper = mapper.copy();
+        lenientMapper.configure(JsonReadFeature.ALLOW_TRAILING_COMMA.mappedFeature(), true);
+        lenientMapper.configure(JsonReadFeature.ALLOW_SINGLE_QUOTES.mappedFeature(), true);
+        lenientMapper.configure(JsonReadFeature.ALLOW_UNQUOTED_FIELD_NAMES.mappedFeature(), true);
+        lenientMapper.configure(JsonReadFeature.ALLOW_JAVA_COMMENTS.mappedFeature(), true);
+        JsonNode storyboardNode = lenientMapper.readTree(json);
         JsonNode scenesNode = storyboardNode == null ? null : storyboardNode.path("scenes");
         if (scenesNode == null || !scenesNode.isArray()
-                || scenesNode.size() < 8 || scenesNode.size() > 10) {
-            throw new IllegalArgumentException("Gemini storyboard must contain eight to ten scenes.");
+                || scenesNode.size() < 6 || scenesNode.size() > 8) {
+            throw new IllegalArgumentException("Gemini storyboard must contain six to eight scenes.");
         }
 
         List<MotionScene> scenes = new ArrayList<>();
-        Set<String> layouts = new java.util.HashSet<>();
-        String previousLayout = "";
+        String previousVisualType = "";
         for (JsonNode scene : scenesNode) {
-            String layout = cleanText(scene.path("layout").asText(""), 24).toLowerCase(Locale.ROOT);
-            String headline = cleanText(scene.path("headline").asText(""), 100);
-            String narration = cleanText(scene.path("narration").asText(""), 320);
-            List<String> points = new ArrayList<>();
-            JsonNode pointNodes = scene.path("supportingPoints");
-            if (pointNodes.isArray()) {
-                for (JsonNode point : pointNodes) {
-                    String text = cleanText(point.asText(""), 110);
-                    if (!text.isBlank() && points.size() < 3) points.add(text);
-                }
-            }
-            if (!STORY_LAYOUTS.contains(layout) || layout.equals(previousLayout)
-                    || headline.isBlank() || points.isEmpty()
-                    || wordCount(narration) < 5 || wordCount(narration) > 10) {
-                throw new IllegalArgumentException("Gemini storyboard contains an incomplete or repetitive scene.");
+            String visualType = cleanText(scene.path("visualType").asText(""), 32).toLowerCase(Locale.ROOT);
+            String badge = cleanText(scene.path("badge").asText(""), 32);
+            String headline = cleanText(scene.path("headline").asText(""), 5000);
+            String narration = cleanText(scene.path("narration").asText(""), 5000);
+            JsonNode visualDataNode = scene.path("visualData");
+            if (!STORY_VISUAL_TYPES.contains(visualType) || visualType.equals(previousVisualType) || badge.isBlank()
+                    || wordCount(badge) < 1 || wordCount(badge) > 2
+                    || wordCount(headline) < 3 || wordCount(headline) > 6
+                    || !hasVisualData(visualType, visualDataNode)
+                    || wordCount(narration) < 10 || wordCount(narration) > 14
+                    || !narration.matches("(?s).*\\p{Punct}$")
+                    || narration.matches("(?i).*\\b(scene|storyboard|narration|video)\\b.*")) {
+                throw new IllegalArgumentException("Gemini storyboard contains an invalid scene: visualType="
+                    + visualType + ", badge=" + badge + ", headline=" + headline
+                    + ", narrationWords=" + wordCount(narration));
             }
             String tone = cleanText(scene.path("tone").asText("warm"), 16).toLowerCase(Locale.ROOT);
             if (!STORY_TONES.contains(tone)) tone = "warm";
             String pace = cleanText(scene.path("pace").asText("steady"), 16).toLowerCase(Locale.ROOT);
             if (!STORY_PACES.contains(pace)) pace = "steady";
-            layouts.add(layout);
-            previousLayout = layout;
-            scenes.add(new MotionScene(layout, tone, pace, headline, List.copyOf(points), narration));
-        }
-        if (layouts.size() < 5) {
-            throw new IllegalArgumentException("Gemini storyboard does not use enough distinct visual layouts.");
-        }
-        if (!"hook".equals(scenes.get(0).layout())
-                || !"cta".equals(scenes.get(scenes.size() - 1).layout())) {
-            throw new IllegalArgumentException("Gemini storyboard must open with a hook and close with a CTA.");
+            Map<String, Object> visualData = lenientMapper.convertValue(
+                visualDataNode, new TypeReference<>() {});
+            scenes.add(new MotionScene(visualType, badge, tone, pace, headline, visualData, narration));
+            previousVisualType = visualType;
         }
         String topic = firstNonBlank(cleanText(title, 140), cleanText(heading, 140),
             cleanText(subheading, 140), cleanText(caption, 140));
         return new MotionStoryboard(topic, List.copyOf(scenes));
     }
 
-    private MotionStoryboard fallbackStoryboard(String title, String heading, String subheading, String caption) {
-        String topic = firstNonBlank(cleanText(title, 180), cleanText(heading, 180),
-            cleanText(subheading, 180), cleanText(caption, 180), "the submitted subject");
-        String titlePhrase = shortPhrase(firstNonBlank(cleanText(title, 180), topic), 4);
-        String headingPhrase = shortPhrase(firstNonBlank(cleanText(heading, 180), titlePhrase), 4);
-        String subheadingPhrase = shortPhrase(firstNonBlank(cleanText(subheading, 180), headingPhrase), 4);
-        List<String> captionPoints = extractContentPoints(caption);
-        String firstPoint = shortPhrase(firstNonBlank(captionPoints.isEmpty() ? "" : captionPoints.get(0),
-            subheadingPhrase), 4);
-        String secondPoint = shortPhrase(firstNonBlank(captionPoints.size() < 2 ? "" : captionPoints.get(1),
-            headingPhrase), 4);
-        String thirdPoint = shortPhrase(firstNonBlank(captionPoints.size() < 3 ? "" : captionPoints.get(2),
-            titlePhrase), 4);
+    private boolean hasVisualData(String visualType, JsonNode data) {
+        if (data == null || !data.isObject()) return false;
+        return switch (visualType) {
+            case "flow_diagram" -> data.path("nodes").isArray() && !data.path("nodes").isEmpty();
+            case "code_card" -> data.path("codeLines").isArray() && !data.path("codeLines").isEmpty();
+            case "metric_bar" -> data.path("metrics").isArray() && !data.path("metrics").isEmpty();
+            case "before_after" -> data.path("before").isObject() && data.path("after").isObject();
+            case "checklist" -> data.path("items").isArray() && !data.path("items").isEmpty();
+            case "big_takeaway" -> data.path("takeaway").isTextual()
+                && !data.path("takeaway").asText().isBlank();
+            default -> false;
+        };
+    }
 
-        MotionScene hook = fallbackScene("hook", "bright", "quick", headingPhrase,
-            List.of(titlePhrase, subheadingPhrase),
-            "Suno, " + titlePhrase + " ka scene samajhte hain.");
-        List<MotionScene> middleCandidates = List.of(
-            fallbackScene("stat", "cool", "linger", subheadingPhrase, List.of(firstPoint, secondPoint),
-                "Dekho, " + firstPoint + " yahan kaam aata hai."),
-            fallbackScene("compare", "dark", "steady", titlePhrase, List.of(firstPoint, headingPhrase),
-                "Agar " + titlePhrase + ", toh pehle ye check karo."),
-            fallbackScene("steps", "warm", "quick", headingPhrase, List.of(firstPoint, secondPoint, thirdPoint),
-                "Bas " + firstPoint + ", phir process smooth chalega."),
-            fallbackScene("showcase", "cool", "linger", titlePhrase, List.of(subheadingPhrase, thirdPoint),
-                "Yahin " + headingPhrase + " kaam aata hai."),
-            fallbackScene("callout", "bright", "linger", firstPoint, List.of(headingPhrase, secondPoint),
-                "Aap bhi " + secondPoint + " try karke dekho."),
-            fallbackScene("stat", "dark", "steady", secondPoint, List.of(thirdPoint, subheadingPhrase),
-                "Chhota sa change, aur kaafi kam tension."),
-            fallbackScene("compare", "warm", "quick", thirdPoint, List.of(subheadingPhrase, firstPoint),
-                "Is idea ko apne workflow mein test karke dekho."),
-            fallbackScene("steps", "cool", "linger", secondPoint, List.of(headingPhrase, thirdPoint),
-                "Ek baar " + thirdPoint + " try karo.")
-        );
-        int sceneCount = captionPoints.size() >= 3 ? 10 : captionPoints.size() == 2 ? 9 : 8;
-        int start = Math.floorMod((title + heading + subheading + caption).hashCode(), middleCandidates.size());
-        List<MotionScene> scenes = new ArrayList<>();
-        scenes.add(hook);
-        for (int index = 0; index < sceneCount - 2; index++) {
-            scenes.add(middleCandidates.get((start + index) % middleCandidates.size()));
+    private String extractJsonObject(String responseText) {
+        String unfenced = responseText.replaceAll("(?s)```(?:json)?\\s*", "")
+            .replace("```", "").trim();
+        int start = unfenced.indexOf('{');
+        if (start < 0) throw new IllegalArgumentException("Gemini response contains no JSON object.");
+        boolean inString = false;
+        boolean escaped = false;
+        int depth = 0;
+        for (int index = start; index < unfenced.length(); index++) {
+            char current = unfenced.charAt(index);
+            if (inString) {
+                if (escaped) escaped = false;
+                else if (current == '\\') escaped = true;
+                else if (current == '"') inString = false;
+                continue;
+            }
+            if (current == '"' || current == '\'') inString = true;
+            else if (current == '{') depth++;
+            else if (current == '}' && --depth == 0) return unfenced.substring(start, index + 1);
         }
-        scenes.add(fallbackScene("cta", "warm", "steady", "Keep exploring " + titlePhrase,
-            List.of(headingPhrase, firstPoint),
-            "Aapke workflow mein ye chalega? Comment karke batao."));
+        throw new IllegalArgumentException("Gemini response contains an incomplete JSON object.");
+    }
+
+    private MotionStoryboard fallbackStoryboard(String title, String heading, String subheading, String caption) {
+        String topic = firstNonBlank(cleanSourceText(title), cleanSourceText(heading),
+            cleanSourceText(subheading), cleanSourceText(caption), "A useful new idea");
+        String fullTitle = firstNonBlank(cleanSourceText(title), "Your idea");
+        String fullHeading = firstNonBlank(cleanSourceText(heading), fullTitle);
+        String fullSubheading = firstNonBlank(cleanSourceText(subheading), fullHeading);
+        String fullCaption = firstNonBlank(cleanSourceText(caption), fullSubheading);
+        List<String> details = List.of(fullCaption);
+        Map<String, Object> flowData = Map.of(
+            "nodes", List.of(
+                Map.of("id", "input", "label", fullTitle),
+                Map.of("id", "focus", "label", fullHeading),
+                Map.of("id", "result", "label", fullSubheading)),
+            "edges", List.of(Map.of("from", "input", "to", "focus"),
+                Map.of("from", "focus", "to", "result")));
+        List<MotionScene> scenes = new ArrayList<>();
+        scenes.add(fallbackScene("flow_diagram", "OVERVIEW", "bright", "Make The Flow Clear",
+            flowData, "Suno, aaj ek useful idea ko simple tareeke se samajhte hain."));
+        scenes.add(fallbackScene("code_card", "CODE", "cool", "Code With A Purpose",
+            Map.of("language", "Concept", "codeLines", List.of(
+                Map.of("text", "// " + fullTitle, "kind", "comment"),
+                Map.of("text", "const focus = \"" + fullHeading + "\";", "kind", "keyword"),
+                Map.of("text", "return focus;", "kind", "function"))),
+            "Pehle, zaroori cheezon ko connect karo, tab poora flow aasaani se dikhega."));
+        scenes.add(fallbackScene("metric_bar", "SIGNAL", "dark", "Progress Starts With Focus",
+            Map.of("illustrative", true, "metrics", List.of(
+                Map.of("label", "Focus", "value", 72),
+                Map.of("label", "Clarity", "value", 88))),
+            "Progress ko clearly dekho, chhote improvements milkar bada farq laate hain."));
+        scenes.add(fallbackScene("before_after", "COMPARE", "warm", "Before Meets Better",
+            Map.of("before", Map.of("label", "Before", "text", fullCaption),
+                "after", Map.of("label", "After", "text", fullSubheading)),
+            "Pehle aur baad ka farq dekho, clarity se behtar choices nikalti hain."));
+        scenes.add(fallbackScene("checklist", "CHECKLIST", "cool", "Small Checks, Strong Results",
+            Map.of("items", List.of(
+                Map.of("label", fullHeading, "done", true),
+                Map.of("label", fullSubheading, "done", true),
+                Map.of("label", details.get(0), "done", false))),
+            "Ek-ek check complete karo, phir result ko calmly verify kar lena."));
+        scenes.add(fallbackScene("flow_diagram", "SYSTEM", "bright", "Connect Every Moving Part",
+            Map.of("nodes", List.of(
+                Map.of("id", "context", "label", fullHeading),
+                Map.of("id", "action", "label", fullCaption),
+                Map.of("id", "outcome", "label", fullSubheading)),
+            "edges", List.of(Map.of("from", "context", "to", "action"),
+                    Map.of("from", "action", "to", "outcome"))),
+            "Is chhoti si baat ko yaad rakho, consistency se results improve hote hain."));
+        scenes.add(fallbackScene("big_takeaway", "TAKEAWAY", "warm", "Clarity Changes Everything",
+            Map.of("takeaway", fullSubheading, "supportingItems", List.of(fullTitle, details.get(0))),
+            "Aap ise apne kaam mein try karo, phir apna experience zaroor share karna."));
         return new MotionStoryboard(topic, List.copyOf(scenes));
     }
 
-    private MotionScene fallbackScene(String layout, String tone, String pace, String headline,
-                                      List<String> points, String narration) {
+    private MotionScene fallbackScene(String visualType, String badge, String tone, String headline,
+                                      Map<String, Object> visualData, String narration) {
         String safeNarration = cleanText(narration, 500);
-        if (wordCount(safeNarration) < 5 || wordCount(safeNarration) > 10) {
-            throw new IllegalStateException("Fallback Reel narration must contain five to ten spoken words.");
+        if (wordCount(safeNarration) < 10 || wordCount(safeNarration) > 14) {
+            throw new IllegalStateException("Fallback Reel narration must contain ten to fourteen spoken words.");
         }
-        return new MotionScene(layout, tone, pace, cleanText(headline, 100),
-            points.stream().filter(point -> !point.isBlank()).map(point -> cleanText(point, 110))
-                .distinct().limit(3).toList(), safeNarration);
-    }
-
-    private List<String> extractContentPoints(String caption) {
-        String text = cleanText(caption, 2200);
-        if (text.isBlank()) return List.of();
-        List<String> points = new ArrayList<>();
-        for (String part : text.split("(?<=[.!?;])\\s+|\\s*[|•]\\s*")) {
-            String point = cleanText(part, 110);
-            if (!point.isBlank()) points.add(point);
-            if (points.size() == 3) break;
-        }
-        return points.isEmpty() ? List.of(text) : List.copyOf(points);
-    }
-
-    private String shortPhrase(String text, int maxWords) {
-        String normalized = cleanText(text, 220);
-        if (normalized.isBlank()) return "this topic";
-        String[] words = normalized.split("\\s+");
-        String phrase = String.join(" ", java.util.Arrays.copyOf(words, Math.min(words.length, maxWords)))
-            .replaceAll("^[\\p{Punct}]+|[\\p{Punct}]+$", "");
-        return phrase.isBlank() ? "this topic" : phrase;
+        return new MotionScene(visualType, badge, tone, "steady", cleanText(headline, 100),
+            visualData, safeNarration);
     }
 
     private String buildMotionStoryboardPrompt(String title, String heading, String subheading, String caption) {
         return """
-            Create an original vertical video storyboard for the exact subject described in the supplied fields.
-            This is a general topic-to-video generator: do not assume the subject is software, engineering, automation, or a product.
-            Write spoken narration like a warm, engaging Indian creator talking naturally to the camera in conversational
-            Hinglish: Hindi conversational phrasing with familiar English terms where they fit. Use Roman script, short
-            complete lines, and punctuation for natural pauses. Keep each line to 5-10 spoken words so it can be delivered
-            clearly and unhurriedly. Avoid formal language, robotic or meta phrases, filler, and long compound sentences.
-            Choose the visual tone, rhythm, and scene sequence to fit this subject; vary layouts and avoid repeated boilerplate.
-            Return only JSON shaped as {"scenes":[{"layout":"hook","tone":"bright","pace":"quick","headline":"...","supportingPoints":["..."],"narration":"..."}]}.
-            Create 8 to 10 scenes, opening with a hook and closing with a topic-specific CTA. Each scene must use a different
-            layout from its immediate neighbors, have one crisp headline,
-            one to three short supporting points, and one conversational narration line of 5 to 10 spoken words.
-            Set pace to quick, steady, or linger as a gentle delivery hint, not a fixed scene duration.
-            Choose layouts only from hook, stat, compare, steps, showcase, callout, cta. Use a stat layout only for a supplied
-            verifiable number or as a clearly labeled key signal; never invent metrics, sources, outcomes, or claims.
-            Make every line directly specific to the title, heading, subheading, or caption. Preserve the user's language and names.
-            Do not repeat generic hooks, workflow advice, calls to action, or unsupported facts. Keep text concise and legible.
-            The scene order and pacing are yours to choose; vary the visual tone with warm, cool, dark, or bright.
+            Create an engaging creator-grade vertical tech Reel storyboard grounded only in supplied information.
+            Return JSON with 6 to 8 scenes. Every scene must have visualType (flow_diagram, code_card, metric_bar,
+            before_after, checklist, or big_takeaway), badge (one or two words), headline (complete, punchy 3-6 words),
+            visualData (a structured object with nodes/edges, codeLines, metrics, before/after, checklist items, or takeaway),
+            narration, tone (warm, cool, dark, or bright), and pace (quick, steady, or linger).
+            Use all six visual types across the storyboard when possible, and never repeat adjacent visual types.
+            Narration must be a complete, conversational Hinglish sentence in Roman script with 10-14 words.
+            Avoid fragments, filler, meta words, unsupported numbers, invented results, and generic repeated advice.
+            If no factual metrics were supplied, metric bars must be marked illustrative and must not imply real results.
+            Preserve meaningful input wording in visualData; do not shorten source sentences into fragments.
+            Return only JSON. Do not wrap it in markdown fences.
+            Example scene: {"visualType":"flow_diagram","badge":"SYSTEM FLOW","headline":"Connect Every Moving Part",
+              "visualData":{"nodes":[{"id":"a","label":"Input"},{"id":"b","label":"Process"}],
+              "edges":[{"from":"a","to":"b"}]},"narration":"Pehle input ko samjho, phir process ko clearly map karte hain.",
+              "tone":"cool","pace":"steady"}.
             Title: %s
             Image heading: %s
             Image subheading: %s
             Caption: %s
-            """.formatted(cleanText(title, 500), cleanText(heading, 500),
-                cleanText(subheading, 700), cleanText(caption, 1200));
+            """.formatted(cleanSourceText(title), cleanSourceText(heading),
+                cleanSourceText(subheading), cleanSourceText(caption));
     }
 
     private ReelScript createScript(String title, String heading, String subheading, String caption) {
@@ -460,41 +478,19 @@ public class ReelGeneratorService {
             int cursorY = 350;
             graphics.setFont(new Font(Font.SANS_SERIF, Font.BOLD, 26));
             graphics.setColor(accent);
-            graphics.drawString(scene.layout().toUpperCase(Locale.ROOT), 112, cursorY);
+            graphics.drawString(scene.badge().toUpperCase(Locale.ROOT), 112, cursorY);
             cursorY += 80;
             graphics.setFont(new Font(Font.SANS_SERIF, Font.BOLD, 72));
             graphics.setColor(Color.WHITE);
             cursorY = drawWrapped(graphics, scene.headline(), 112, cursorY, 830, 92, 3) + 54;
 
-            List<String> points = scene.supportingPoints();
-            if ("stat".equals(scene.layout()) || "callout".equals(scene.layout())) {
-                graphics.setColor(accent);
-                graphics.setFont(new Font(Font.SANS_SERIF, Font.BOLD, 48));
-                cursorY = drawWrapped(graphics, points.get(0), 112, cursorY, 830, 62, 4) + 32;
-            } else if ("compare".equals(scene.layout())) {
-                int columnWidth = 390;
-                graphics.setFont(new Font(Font.SANS_SERIF, Font.BOLD, 24));
-                graphics.setColor(accent);
-                graphics.drawString("CONTEXT", 112, cursorY);
-                graphics.drawString("DETAIL", 555, cursorY);
-                cursorY += 44;
-                graphics.setColor(new Color(208, 218, 235));
-                graphics.setFont(new Font(Font.SANS_SERIF, Font.PLAIN, 34));
-                cursorY = Math.max(
-                    drawWrapped(graphics, points.get(0), 112, cursorY, columnWidth, 48, 5),
-                    drawWrapped(graphics, points.get(Math.min(1, points.size() - 1)),
-                        555, cursorY, columnWidth, 48, 5)) + 36;
-            } else {
-                for (int i = 0; i < points.size(); i++) {
-                    graphics.setColor(accent);
-                    graphics.setFont(new Font(Font.SANS_SERIF, Font.BOLD, 29));
-                    graphics.drawString(String.format(Locale.ROOT, "%02d", i + 1), 112, cursorY);
-                    graphics.setColor(new Color(208, 218, 235));
-                    graphics.setFont(new Font(Font.SANS_SERIF, Font.PLAIN, 38));
-                    cursorY = drawWrapped(graphics, points.get(i), 170, cursorY,
-                        770, 52, 3) + 34;
-                }
-            }
+            graphics.setColor(accent);
+            graphics.setFont(new Font(Font.SANS_SERIF, Font.BOLD, 27));
+            graphics.drawString(scene.visualType().replace('_', ' ').toUpperCase(Locale.ROOT), 112, cursorY);
+            cursorY += 48;
+            graphics.setColor(new Color(208, 218, 235));
+            graphics.setFont(new Font(Font.SANS_SERIF, Font.PLAIN, 30));
+            drawWrapped(graphics, scene.badge(), 112, cursorY, 830, 40, 2);
 
             graphics.setColor(new Color(28, 39, 64));
             graphics.fillRoundRect(112, 1660, 850, 2, 1, 1);
@@ -723,6 +719,10 @@ public class ReelGeneratorService {
         return normalized.length() <= maxLength ? normalized : normalized.substring(0, maxLength).trim();
     }
 
+    private String cleanSourceText(String value) {
+        return value == null ? "" : value.replaceAll("\\s+", " ").trim();
+    }
+
     private String firstNonBlank(String... values) {
         for (String value : values) {
             if (value != null && !value.isBlank()) return value;
@@ -741,6 +741,6 @@ public class ReelGeneratorService {
 
     private record ReelScript(String topic, List<MotionScene> scenes) {}
     private record MotionStoryboard(String topic, List<MotionScene> scenes) {}
-    private record MotionScene(String layout, String tone, String pace, String headline,
-                               List<String> supportingPoints, String narration) {}
+    private record MotionScene(String visualType, String badge, String tone, String pace,
+                               String headline, Map<String, Object> visualData, String narration) {}
 }

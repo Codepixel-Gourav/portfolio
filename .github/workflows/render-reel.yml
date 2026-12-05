@@ -54,6 +54,13 @@ jobs:
         run: npm run render
         working-directory: reel-renderer
 
+      - name: Verify Reel format
+        run: |
+          ffprobe -v error -select_streams v:0 \
+            -show_entries stream=width,height,r_frame_rate -of json reel.mp4 \
+            | python -c 'import json,sys; s=json.load(sys.stdin)["streams"][0]; assert (s["width"],s["height"],s["r_frame_rate"]) == (1080,1920,"24/1"), s'
+        working-directory: reel-renderer
+
       - name: Upload Reel and send approval preview
         env:
           POST_ID: ${{ inputs.post_id }}

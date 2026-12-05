@@ -17,6 +17,7 @@
       --progress: 0;
       --drift-x: 0px;
       --drift-y: 0px;
+      --phase: 0;
       font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
     }
 
@@ -153,7 +154,7 @@
       position: absolute;
       top: 205px;
       right: 72px;
-      bottom: 370px;
+      bottom: 270px;
       left: 72px;
       display: grid;
       place-items: center;
@@ -328,6 +329,57 @@
     .showcase-line:nth-child(3) { max-width: 84%; }
     .showcase-caption { margin-top: 20px; color: var(--muted); font-size: 22px; line-height: 1.3; overflow-wrap: anywhere; }
 
+    .visual-flow { padding: 28px 20px; }
+    .flow-svg { position: relative; z-index: 1; display: block; width: 100%; height: auto; overflow: visible; }
+    .flow-link { stroke: var(--accent); stroke-width: 4; stroke-dasharray: 9 10; opacity: .58; }
+    .flow-node { fill: rgba(8, 12, 19, .76); stroke: var(--accent); stroke-width: 2; }
+    .flow-label { fill: var(--ink); font-size: 19px; font-weight: 750; text-anchor: middle; }
+    .flow-pulse { fill: #fff; filter: drop-shadow(0 0 8px var(--accent)); }
+
+    .visual-code { padding: 0; border-color: rgba(255,255,255,.16); background: #10141d; }
+    .terminal-top { display: flex; align-items: center; gap: 9px; height: 66px; padding: 0 25px; border-bottom: 1px solid rgba(255,255,255,.1); background: rgba(255,255,255,.035); }
+    .terminal-dot { width: 13px; height: 13px; border-radius: 50%; }
+    .terminal-dot.red { background: #ff6b68; }
+    .terminal-dot.yellow { background: #ffca57; }
+    .terminal-dot.green { background: #56d690; }
+    .terminal-name { margin-left: 12px; color: #a4afc2; font-size: 18px; font-weight: 650; }
+    .code-lines { display: grid; gap: 15px; padding: 28px; }
+    .code-line { display: grid; grid-template-columns: 35px 1fr; gap: 15px; color: #d7e2f2; font: 600 22px/1.35 ui-monospace, SFMono-Regular, Consolas, monospace; overflow-wrap: anywhere; }
+    .code-number { color: #657187; text-align: right; user-select: none; }
+    .code-line[data-kind="comment"] .code-text { color: #7fcb9a; }
+    .code-line[data-kind="keyword"] .code-text { color: #c9a5ff; }
+    .code-line[data-kind="string"] .code-text { color: #ffd27b; }
+    .code-line[data-kind="function"] .code-text { color: #77d7ff; }
+
+    .visual-metrics { display: grid; gap: 30px; }
+    .metric-row { position: relative; z-index: 1; display: grid; gap: 12px; }
+    .metric-heading { display: flex; justify-content: space-between; gap: 20px; color: var(--ink); font-size: 25px; font-weight: 760; }
+    .metric-value { color: var(--accent); font-variant-numeric: tabular-nums; }
+    .metric-track { height: 22px; overflow: hidden; border-radius: 30px; background: rgba(255,255,255,.1); }
+    .metric-fill { height: 100%; width: 0; border-radius: inherit; background: linear-gradient(90deg, var(--accent), #fff0a8); box-shadow: 0 0 22px var(--accent-soft); }
+    .metric-svg { height: auto; }
+    .metric-track-svg { fill: rgba(255,255,255,.1); }
+    .metric-svg .metric-fill { fill: var(--accent); filter: drop-shadow(0 0 10px var(--accent-soft)); }
+    .metric-value-svg { fill: var(--accent); font-size: 19px; font-weight: 850; text-anchor: end; }
+    .metric-note { position: relative; z-index: 1; color: var(--muted); font-size: 17px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; }
+
+    .visual-before-after { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+    .change-card { position: relative; z-index: 1; min-height: 270px; padding: 25px; border: 1px solid; border-radius: 24px; }
+    .change-card.before { border-color: rgba(255, 104, 115, .65); background: linear-gradient(145deg, rgba(255, 81, 103, .17), rgba(20, 12, 20, .45)); }
+    .change-card.after { border-color: rgba(107, 230, 163, .65); background: linear-gradient(145deg, rgba(63, 206, 132, .18), rgba(11, 24, 20, .45)); }
+    .change-label { display: block; margin-bottom: 22px; font-size: 17px; font-weight: 900; letter-spacing: .16em; }
+    .before .change-label { color: #ff8b96; }
+    .after .change-label { color: #8bf0b7; }
+    .change-text { color: var(--ink); font-size: 25px; font-weight: 730; line-height: 1.25; overflow-wrap: anywhere; }
+
+    .visual-checklist { display: grid; gap: 17px; }
+    .check-row { position: relative; z-index: 1; display: grid; grid-template-columns: 54px 1fr; align-items: center; gap: 18px; min-height: 82px; padding: 18px 20px; border: 1px solid var(--line); border-radius: 19px; background: rgba(0,0,0,.16); color: var(--ink); font-size: 24px; font-weight: 700; line-height: 1.24; opacity: .55; transform: translateX(0); }
+    .check-mark { width: 44px; height: 44px; display: grid; place-items: center; border: 2px solid var(--accent); border-radius: 14px; color: var(--accent); font-size: 26px; font-weight: 900; }
+    .visual-takeaway { display: grid; min-height: 300px; align-content: center; text-align: center; }
+    .takeaway-orbit { position: absolute; top: 50%; left: 50%; width: 170px; height: 170px; border: 1px solid var(--accent); border-radius: 50%; box-shadow: 0 0 0 25px var(--accent-soft), 0 0 0 55px rgba(255,255,255,.025); opacity: .55; transform: translate(-50%, -50%); }
+    .takeaway-copy { position: relative; z-index: 1; color: var(--ink); font-size: 44px; font-weight: 850; line-height: 1.17; letter-spacing: -.035em; text-wrap: balance; }
+    .takeaway-support { position: relative; z-index: 1; margin-top: 27px; color: var(--muted); font-size: 23px; line-height: 1.35; }
+
     .layout-callout { min-height: 320px; display: flex; flex-direction: column; justify-content: center; }
     .quote-mark { position: relative; z-index: 1; color: var(--accent); font-size: 86px; font-weight: 900; line-height: .65; }
     .quote-copy { position: relative; z-index: 1; max-width: 790px; font-size: 43px; font-weight: 780; line-height: 1.18; letter-spacing: -.035em; overflow-wrap: anywhere; }
@@ -350,30 +402,27 @@
     .caption-stage {
       position: absolute;
       z-index: 4;
-      right: 72px;
-      bottom: 126px;
-      left: 72px;
-      min-height: 150px;
-      max-height: 220px;
+      right: 110px;
+      bottom: 112px;
+      left: 110px;
+      min-height: 80px;
       display: flex;
       align-items: center;
       justify-content: center;
-      padding: 20px 28px;
-      border: 1px solid rgba(255,255,255,.19);
-      border-radius: 26px;
-      background: rgba(7, 9, 14, .88);
-      box-shadow: 0 20px 65px rgba(0,0,0,.3);
+      padding: 10px 20px;
+      background: transparent;
+      filter: drop-shadow(0 5px 16px rgba(0,0,0,.6));
     }
 
     .caption-words {
-      max-width: 920px;
+      max-width: 850px;
       display: flex;
       flex-wrap: wrap;
       align-items: center;
       justify-content: center;
-      gap: 5px 10px;
+      gap: 5px 12px;
       color: #fff;
-      font-size: 40px;
+      font-size: 44px;
       font-weight: 850;
       line-height: 1.18;
       letter-spacing: -.025em;
@@ -381,8 +430,8 @@
       overflow-wrap: anywhere;
     }
 
-    .caption-word { max-width: 100%; padding: 1px 5px 3px; border-radius: 8px; overflow-wrap: anywhere; }
-    .caption-word.active { background: #ffe15a; color: #15130a; }
+    .caption-word { max-width: 100%; padding: 1px 5px 3px; border-radius: 8px; overflow-wrap: anywhere; transition: transform .08s ease-out, color .08s ease-out; }
+    .caption-word.active { color: #ffe15a; transform: scale(1.16) translateY(-2px); text-shadow: 0 0 18px rgba(255,225,90,.5); }
 
     .footer {
       position: absolute;
@@ -435,72 +484,141 @@
         return node;
       };
 
+      const svgElement = (tag, className) => {
+        const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
+        if (className) node.setAttribute("class", className);
+        return node;
+      };
+
+      const detailText = (value, fallback = "") => {
+        if (typeof value === "string") return value;
+        if (value && typeof value === "object") return String(value.text ?? value.label ?? fallback);
+        return fallback;
+      };
+
       const visualFor = (scene) => {
-        const points = scene.supportingPoints;
-        if (scene.layout === "hook") {
-          const visual = element("div", "visual layout-hook");
-          visual.append(element("div", "hook-orbit"));
-          visual.append(element("div", "hook-copy", points.join("  ·  ")));
-          return visual;
-        }
-        if (scene.layout === "stat") {
-          const visual = element("div", "visual layout-stat");
-          visual.append(element("div", "signal-word", points[0]));
-          const mark = element("div", "signal-mark");
-          mark.append(element("span", "", "↗"));
-          visual.append(mark);
-          return visual;
-        }
-        if (scene.layout === "compare") {
-          const visual = element("div", "visual layout-compare");
-          points.slice(0, 2).forEach((point, index) => {
-            const panel = element("div", "compare-panel");
-            panel.append(element("span", "compare-label", index === 0 ? "DETAIL A" : "DETAIL B"));
-            panel.append(element("strong", "", point));
-            visual.append(panel);
+        const data = scene.visualData || {};
+        const visual = element("div", `visual visual-${scene.visualType.replaceAll("_", "-")}`);
+        if (scene.visualType === "flow_diagram") {
+          const nodes = Array.isArray(data.nodes) && data.nodes.length
+            ? data.nodes.slice(0, 3) : [{ label: "Input" }, { label: "Process" }, { label: "Outcome" }];
+          if (nodes.length === 1) nodes.push({ label: "Outcome" });
+          const svg = svgElement("svg", "flow-svg");
+          svg.setAttribute("viewBox", "0 0 840 300");
+          const centers = nodes.map((_, index) => 140 + index * (560 / Math.max(1, nodes.length - 1)));
+          centers.slice(0, -1).forEach((center, index) => {
+            const line = svgElement("line", "flow-link");
+            line.setAttribute("x1", String(center + 100));
+            line.setAttribute("x2", String(centers[index + 1] - 100));
+            line.setAttribute("y1", "150");
+            line.setAttribute("y2", "150");
+            svg.append(line);
           });
-          if (points.length === 1) {
-            const panel = element("div", "compare-panel");
-            panel.append(element("span", "compare-label", "READ THIS WITH"));
-            panel.append(element("strong", "", scene.headline));
-            visual.append(panel);
-          }
+          nodes.forEach((node, index) => {
+            const x = centers[index];
+            const box = svgElement("rect", "flow-node");
+            box.setAttribute("x", String(x - 100));
+            box.setAttribute("y", "92");
+            box.setAttribute("width", "200");
+            box.setAttribute("height", "116");
+            box.setAttribute("rx", "24");
+            svg.append(box);
+            const label = svgElement("text", "flow-label");
+            label.setAttribute("x", String(x));
+            label.setAttribute("y", "157");
+            label.textContent = detailText(node, `Step ${index + 1}`);
+            svg.append(label);
+          });
+          const pulse = svgElement("circle", "flow-pulse");
+          pulse.setAttribute("r", "9");
+          pulse.setAttribute("cy", "150");
+          pulse.dataset.edgeCount = String(Math.max(1, nodes.length - 1));
+          pulse.dataset.centers = centers.join(",");
+          svg.append(pulse);
+          visual.append(svg);
           return visual;
         }
-        if (scene.layout === "steps") {
-          const visual = element("div", "visual layout-steps");
-          points.forEach((point, index) => {
-            const row = element("div", "point step-row");
-            row.append(element("span", "step-number", String(index + 1).padStart(2, "0")));
-            row.append(element("span", "", point));
+        if (scene.visualType === "code_card") {
+          const top = element("div", "terminal-top");
+          ["red", "yellow", "green"].forEach((tone) => top.append(element("i", `terminal-dot ${tone}`)));
+          top.append(element("span", "terminal-name", data.language || "code"));
+          visual.append(top);
+          const lines = element("div", "code-lines");
+          const code = Array.isArray(data.codeLines) ? data.codeLines.slice(0, 6) : [];
+          (code.length ? code : ["// A clear idea", "const focus = true;", "return focus;"]).forEach((line, index) => {
+            const row = element("div", "code-line");
+            const value = typeof line === "string" ? { text: line, kind: "plain" } : line;
+            row.dataset.kind = String(value.kind || "plain");
+            row.append(element("span", "code-number", String(index + 1).padStart(2, "0")));
+            row.append(element("span", "code-text", detailText(value)));
+            lines.append(row);
+          });
+          visual.append(lines);
+          return visual;
+        }
+        if (scene.visualType === "metric_bar") {
+          const metrics = svgElement("svg", "flow-svg metric-svg");
+          metrics.setAttribute("viewBox", "0 0 840 270");
+          const rows = Array.isArray(data.metrics) && data.metrics.length
+            ? data.metrics.slice(0, 3) : [{ label: "Focus", value: 72 }, { label: "Clarity", value: 88 }];
+          rows.forEach((metric, index) => {
+            const y = 40 + index * 82;
+            const label = svgElement("text", "flow-label");
+            label.setAttribute("x", "0");
+            label.setAttribute("y", String(y));
+            label.setAttribute("text-anchor", "start");
+            label.textContent = detailText(metric.label, "Signal");
+            metrics.append(label);
+            const track = svgElement("rect", "metric-track-svg");
+            track.setAttribute("x", "0");
+            track.setAttribute("y", String(y + 17));
+            track.setAttribute("width", "790");
+            track.setAttribute("height", "22");
+            track.setAttribute("rx", "11");
+            metrics.append(track);
+            const fill = svgElement("rect", "metric-fill");
+            fill.setAttribute("x", "0");
+            fill.setAttribute("y", String(y + 17));
+            fill.setAttribute("height", "22");
+            fill.setAttribute("rx", "11");
+            fill.dataset.value = String(Math.max(0, Math.min(100, Number(metric.value) || 0)) * 7.9);
+            metrics.append(fill);
+            const value = svgElement("text", "metric-value-svg");
+            value.setAttribute("x", "825");
+            value.setAttribute("y", String(y + 35));
+            value.textContent = `${Math.max(0, Math.min(100, Number(metric.value) || 0))}%`;
+            metrics.append(value);
+          });
+          visual.append(metrics);
+          if (data.illustrative) visual.append(element("div", "metric-note", "Illustrative visual"));
+          return visual;
+        }
+        if (scene.visualType === "before_after") {
+          [["before", "before"], ["after", "after"]].forEach(([key, kind]) => {
+            const value = data[key] || {};
+            const card = element("div", `change-card ${kind}`);
+            card.append(element("span", "change-label", detailText(value.label, kind.toUpperCase())));
+            card.append(element("div", "change-text", detailText(value, scene.headline)));
+            visual.append(card);
+          });
+          return visual;
+        }
+        if (scene.visualType === "checklist") {
+          const items = Array.isArray(data.items) ? data.items.slice(0, 4) : [];
+          items.forEach((item, index) => {
+            const row = element("div", "check-row");
+            row.dataset.index = String(index);
+            row.dataset.done = String(Boolean(item.done));
+            row.append(element("span", "check-mark", item.done ? "✓" : "•"));
+            row.append(element("span", "", detailText(item)));
             visual.append(row);
           });
           return visual;
         }
-        if (scene.layout === "showcase") {
-          const visual = element("div", "visual layout-showcase");
-          const window = element("div", "showcase-window");
-          const bar = element("div", "window-bar");
-          [0, 1, 2].forEach(() => bar.append(element("i")));
-          window.append(bar);
-          window.append(element("div", "showcase-title", points[0]));
-          const lines = element("div", "showcase-lines");
-          [0, 1, 2].forEach(() => lines.append(element("div", "showcase-line")));
-          window.append(lines);
-          window.append(element("div", "showcase-caption", points.slice(1).join(" · ")));
-          visual.append(window);
-          return visual;
-        }
-        if (scene.layout === "callout") {
-          const visual = element("div", "visual layout-callout");
-          visual.append(element("span", "quote-mark", "“"));
-          visual.append(element("div", "quote-copy", points.join("  ·  ")));
-          return visual;
-        }
-        const visual = element("div", "visual layout-cta");
-        visual.append(element("div", "cta-eyebrow", "A THOUGHT TO TAKE WITH YOU"));
-        visual.append(element("div", "cta-headline", scene.headline));
-        visual.append(element("div", "cta-point", points.join(" · ")));
+        visual.append(element("div", "takeaway-orbit"));
+        visual.append(element("div", "takeaway-copy", detailText(data.takeaway, scene.headline)));
+        const support = Array.isArray(data.supportingItems) ? data.supportingItems : [];
+        if (support.length) visual.append(element("div", "takeaway-support", support.join("  ·  ")));
         return visual;
       };
 
@@ -508,10 +626,10 @@
         body.className = `tone-${scene.tone}`;
         counter.textContent = `${String(index + 1).padStart(2, "0")} / ${String(storyboard.scenes.length).padStart(2, "0")}`;
         topicLabel.textContent = storyboard.topic || "";
-        layoutLabel.textContent = scene.layout.toUpperCase();
+        layoutLabel.textContent = scene.visualType.replaceAll("_", " ").toUpperCase();
         sceneHost.replaceChildren();
         const content = element("section", "scene-content");
-        content.append(element("div", "scene-kicker", scene.layout.toUpperCase()));
+        content.append(element("div", "scene-kicker", scene.badge));
         content.append(element("h1", "", scene.headline));
         content.append(visualFor(scene));
         sceneHost.append(content);
@@ -535,8 +653,8 @@
         }
         if (current === activeWord) return;
         activeWord = current;
-        const first = Math.max(0, current - 3);
-        const last = Math.min(words.length, current + 4);
+        const first = Math.floor(current / 3) * 3;
+        const last = Math.min(words.length, first + 3);
         const fragment = document.createDocumentFragment();
         for (let index = first; index < last; index += 1) {
           const word = element("span", `caption-word${index === current ? " active" : ""}`, words[index].text);
@@ -544,6 +662,29 @@
           fragment.append(word);
         }
         captionHost.replaceChildren(fragment);
+      };
+
+      const updateVisualMotion = (progress) => {
+        const pulse = sceneHost.querySelector(".flow-pulse");
+        if (pulse) {
+          const edgeCount = Number(pulse.dataset.edgeCount) || 1;
+          const travel = (progress * edgeCount * 1.8) % edgeCount;
+          const edge = Math.min(edgeCount - 1, Math.floor(travel));
+          const fraction = travel - edge;
+          const centers = pulse.dataset.centers.split(",").map(Number);
+          const startX = centers[edge] + 100;
+          const endX = centers[edge + 1] - 100;
+          pulse.setAttribute("cx", String(startX + (endX - startX) * fraction));
+        }
+        sceneHost.querySelectorAll(".metric-fill").forEach((bar) => {
+          bar.setAttribute("width", String(Number(bar.dataset.value) * Math.min(1, progress * 2.2)));
+        });
+        sceneHost.querySelectorAll(".check-row").forEach((row) => {
+          const index = Number(row.dataset.index);
+          const visible = Math.max(0, Math.min(1, progress * 4 - index * .72));
+          row.style.opacity = String(.42 + visible * .58);
+          row.style.transform = `translateX(${(1 - visible) * 24}px)`;
+        });
       };
 
       window.__STORYBOARD__ = null;
@@ -574,6 +715,7 @@
         const progress = Math.max(0, Math.min(1, sceneTime / duration));
         const overall = Math.max(0, Math.min(1, safeTime / totalMs));
         root.style.setProperty("--progress", String(overall));
+        root.style.setProperty("--phase", String(progress));
         root.style.setProperty("--drift-x", `${Math.sin(safeTime / 5000) * 18}px`);
         root.style.setProperty("--drift-y", `${Math.cos(safeTime / 6200) * 20}px`);
         if (activeScene !== index) {
@@ -593,6 +735,7 @@
           content.style.setProperty("--offset", `${offset}px`);
           content.style.setProperty("--scale", String(scale));
         }
+        updateVisualMotion(progress);
         renderCaptions(scene, sceneTime);
       };
     })();

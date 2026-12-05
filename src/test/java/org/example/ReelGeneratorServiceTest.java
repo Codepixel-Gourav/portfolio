@@ -20,7 +20,7 @@ class ReelGeneratorServiceTest {
     Path outputDirectory;
 
     @Test
-    void fallbackStoryboardHasEightTopicMatchedBeatsWithLayoutAndNarration() throws Exception {
+    void fallbackStoryboardHasSevenStructuredScenesAndCompleteNarration() throws Exception {
         ObjectMapper mapper = new ObjectMapper();
         ReelGeneratorService generator = new ReelGeneratorService(mapper,
             new MockEnvironment()
@@ -31,22 +31,25 @@ class ReelGeneratorServiceTest {
             "OAuth token workflows", "Secure integrations", "Keep credentials private", "Use server-side secrets."));
 
         assertEquals("OAuth token workflows", storyboard.path("topic").asText());
-        assertEquals(8, storyboard.path("scenes").size());
-        assertEquals("hook", storyboard.path("scenes").get(0).path("layout").asText());
-        assertEquals("cta", storyboard.path("scenes").get(7).path("layout").asText());
-        assertTrue(storyboard.path("scenes").get(0).path("headline").asText().contains("Secure"));
-        assertTrue(storyboard.path("scenes").get(0).path("supportingPoints").isArray());
+        assertEquals(7, storyboard.path("scenes").size());
+        assertEquals("flow_diagram", storyboard.path("scenes").get(0).path("visualType").asText());
+        assertTrue(storyboard.path("scenes").get(0).path("headline").asText().contains("Flow"));
+        assertTrue(storyboard.path("scenes").get(0).path("visualData").path("nodes").isArray());
         assertTrue(storyboard.path("scenes").get(0).path("narration").asText().startsWith("Suno,"));
         for (JsonNode scene : storyboard.path("scenes")) {
-            int words = scene.path("narration").asText().trim().split("\\s+").length;
-            assertTrue(words >= 5 && words <= 10);
-            assertTrue(scene.path("supportingPoints").size() >= 1);
+            int narrationWords = scene.path("narration").asText().trim().split("\\s+").length;
+            int headlineWords = scene.path("headline").asText().trim().split("\\s+").length;
+            int badgeWords = scene.path("badge").asText().trim().split("\\s+").length;
+            assertTrue(narrationWords >= 10 && narrationWords <= 14);
+            assertTrue(headlineWords >= 3 && headlineWords <= 6);
+            assertTrue(badgeWords >= 1 && badgeWords <= 2);
+            assertTrue(scene.path("visualData").isObject());
             assertTrue(scene.path("pace").isTextual());
         }
     }
 
     @Test
-    void richerTopicContextProducesTenBeatsAndUsesAllSuppliedFields() throws Exception {
+    void richerTopicContextPreservesAllSuppliedFields() throws Exception {
         ObjectMapper mapper = new ObjectMapper();
         ReelGeneratorService generator = new ReelGeneratorService(mapper,
             new MockEnvironment()
@@ -58,11 +61,15 @@ class ReelGeneratorServiceTest {
             "Protect night vision. Use red light. Check the moon phase."));
         String encodedScenes = storyboard.path("scenes").toString();
 
-        assertEquals(10, storyboard.path("scenes").size());
+        assertEquals(7, storyboard.path("scenes").size());
         assertTrue(encodedScenes.contains("Desert night sky"));
         assertTrue(encodedScenes.contains("Find the Milky Way"));
         assertTrue(encodedScenes.contains("Dark adaptation"));
         assertTrue(encodedScenes.contains("red light"));
+        assertEquals("Desert night sky",
+            storyboard.path("scenes").get(0).path("visualData").path("nodes").get(0).path("label").asText());
+        assertEquals("Protect night vision. Use red light. Check the moon phase.",
+            storyboard.path("scenes").get(3).path("visualData").path("before").path("text").asText());
     }
 
     @Test

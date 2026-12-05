@@ -9,10 +9,12 @@ const rendererDir = path.dirname(fileURLToPath(import.meta.url));
 const storyboardPath = path.join(rendererDir, "storyboard.json");
 const outputPath = path.join(rendererDir, "reel.mp4");
 const frameRate = 24;
-const allowedLayouts = new Set(["hook", "stat", "compare", "steps", "showcase", "callout", "cta"]);
+const allowedVisualTypes = new Set([
+  "flow_diagram", "code_card", "metric_bar", "before_after", "checklist", "big_takeaway",
+]);
 const allowedTones = new Set(["warm", "cool", "dark", "bright"]);
 const allowedPaces = new Set(["quick", "steady", "linger"]);
-const paceRates = { quick: "-4%", steady: "-8%", linger: "-12%" };
+const paceRates = { quick: "+0%", steady: "+0%", linger: "-2%" };
 const hindiCreatorWords = new Set([
   "aap", "aapka", "aapke", "aapki", "ab", "agar", "apne", "bahut", "bas", "batao",
   "bhi", "chahiye", "dekho", "hai", "hain", "hoga", "hogi", "hota", "hoti", "isliye",
@@ -71,25 +73,30 @@ function wordCount(text) {
 }
 
 function validateStoryboard(value) {
-  if (!value || !Array.isArray(value.scenes) || value.scenes.length < 8 || value.scenes.length > 10) {
-    throw new Error("storyboard.json must contain eight to ten scenes.");
+  if (!value || !Array.isArray(value.scenes) || value.scenes.length < 6 || value.scenes.length > 8) {
+    throw new Error("storyboard.json must contain six to eight scenes.");
   }
-  if (value.scenes[0].layout !== "hook" || value.scenes.at(-1).layout !== "cta") {
-    throw new Error("The storyboard must open with a hook and close with a CTA.");
-  }
-  let previousLayout = "";
   value.scenes.forEach((scene, index) => {
-    if (!allowedLayouts.has(scene.layout) || scene.layout === previousLayout
-        || !allowedTones.has(scene.tone) || !allowedPaces.has(scene.pace) || !scene.headline?.trim()
-        || !Array.isArray(scene.supportingPoints) || scene.supportingPoints.length < 1
-        || scene.supportingPoints.length > 3 || !scene.narration?.trim()) {
-      throw new Error(`Storyboard scene ${index + 1} is incomplete or repetitive.`);
+    const data = scene.visualData;
+    const hasVisualData = data && typeof data === "object" && !Array.isArray(data)
+      && (scene.visualType === "flow_diagram" ? Array.isArray(data.nodes) && data.nodes.length > 0
+        : scene.visualType === "code_card" ? Array.isArray(data.codeLines) && data.codeLines.length > 0
+          : scene.visualType === "metric_bar" ? Array.isArray(data.metrics) && data.metrics.length > 0
+            : scene.visualType === "before_after" ? Boolean(data.before && data.after)
+              : scene.visualType === "checklist" ? Array.isArray(data.items) && data.items.length > 0
+                : scene.visualType === "big_takeaway" ? Boolean(data.takeaway) : false);
+    if (!allowedVisualTypes.has(scene.visualType) || !hasVisualData
+        || !allowedTones.has(scene.tone) || !allowedPaces.has(scene.pace)
+        || wordCount(scene.badge || "") < 1 || wordCount(scene.badge || "") > 2
+        || wordCount(scene.headline || "") < 3 || wordCount(scene.headline || "") > 6
+        || !scene.narration?.trim()) {
+      throw new Error(`Storyboard scene ${index + 1} is incomplete or uses an unsupported visual type.`);
     }
     const words = wordCount(scene.narration);
-    if (words < 5 || words > 10) {
-      throw new Error(`Scene ${index + 1} narration must contain 5 to 10 words.`);
+    if (words < 10 || words > 14 || !/[.!?]$/u.test(scene.narration.trim())
+        || /\b(?:scene|storyboard|narration|video)\b/iu.test(scene.narration)) {
+      throw new Error(`Scene ${index + 1} narration must be a complete 10-to-14-word spoken sentence.`);
     }
-    previousLayout = scene.layout;
   });
 }
 
@@ -300,7 +307,11 @@ async function main() {
       "-hide_banner", "-loglevel", "error", "-y",
       "-f", "image2pipe", "-vcodec", "mjpeg", "-framerate", String(frameRate), "-i", "pipe:0",
       "-i", audioPath,
-      "-map", "0:v:0", "-map", "1:a:0",
+      "-f", "lavfi", "-i",
+      `sine=frequency=55:sample_rate=44100:duration=${totalDuration}:amplitude=1,volume=-25dB,tremolo=f=0.75:d=0.2`,
+      "-filter_complex", "[1:a][2:a]amix=inputs=2:duration=first:dropout_transition=0,alimiter=limit=0.95[aout]",
+      "-map", "0:v:0", "-map", "[aout]",
+      "-vf", "scale=1080:1920:flags=lanczos",
       "-r", String(frameRate), "-c:v", "libx264", "-profile:v", "main",
       "-preset", "ultrafast", "-crf", "28", "-threads", "1", "-pix_fmt", "yuv420p",
       "-c:a", "aac", "-b:a", "128k", "-ar", "44100", "-ac", "2",
