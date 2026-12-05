@@ -33,6 +33,7 @@ public class TelegramApprovalService {
     private static final DateTimeFormatter DISPLAY_TIME = DateTimeFormatter.ofPattern("EEE, d MMM · h:mm a").withZone(INDIA);
     private static final String DEFAULT_SITE_URL = "https://portfolio-ic6d.onrender.com";
     private final InstagramAutomationService automation;
+    private final AutoContentService autoContent;
     private final RestTemplate rest;
     private final ObjectMapper mapper;
     private final String botToken;
@@ -42,8 +43,10 @@ public class TelegramApprovalService {
     private final String siteUrl;
     private volatile boolean webhookRegistered;
 
-    public TelegramApprovalService(InstagramAutomationService automation, RestTemplate rest, ObjectMapper mapper, Environment env) {
+    public TelegramApprovalService(InstagramAutomationService automation, AutoContentService autoContent,
+                                   RestTemplate rest, ObjectMapper mapper, Environment env) {
         this.automation = automation;
+        this.autoContent = autoContent;
         this.rest = rest;
         this.mapper = mapper;
         this.botToken = env.getProperty("telegram.bot-token", "");
@@ -87,19 +90,58 @@ public class TelegramApprovalService {
                 return true;
             }
             String[] parts = data.split(":", -1);
-            if (parts.length != 3 || !"post".equals(parts[0]) || !("approve".equals(parts[1]) || "reject".equals(parts[1]))) {
+            if (parts.length != 3 || !"post".equals(parts[0])
+                    || !List.of("approve", "reject", "regenerate").contains(parts[1])) {
                 answer(callbackId, "This button is invalid.");
                 return true;
             }
             long id = Long.parseLong(parts[2]);
+            if ("regenerate".equals(parts[1])) {
+                if (!automation.isPendingApproval(id)) {
+                    answer(callbackId, "This post is no longer awaiting approval.");
+                    return true;
+                }
+                answer(callbackId, "Hunting a fresh topic and creating a new Reel for approval.");
+                try {
+                    AutoContentService.GeneratedReel replacement = autoContent.regeneratePendingPost(id);
+                    sendApprovalPreviewIfReady(replacement.postId());
+                } catch (Exception e) {
+                    LOG.error("Telegram Reel regeneration failed; postId={}, exceptionType={}, message={}",
+                        id, e.getClass().getSimpleName(), e.getMessage(), e);
+                }
+                return true;
+            }
             boolean approve = "approve".equals(parts[1]);
             boolean changed = automation.resolveTelegramApproval(id, approve);
-            answer(callbackId, changed ? (approve ? "Approved. It will publish at its scheduled time." : "Rejected. It will not publish.") : "This post is no longer awaiting approval.");
+            answer(callbackId, changed
+                ? (approve ? "Approved. It publishes at the scheduled time if Instagram publishing is enabled."
+                    : "Rejected. It will not publish.")
+                : "This post is no longer awaiting approval.");
             return true;
         } catch (Exception e) {
             LOG.warn("Telegram approval update could not be processed; exceptionType={}", e.getClass().getSimpleName());
             return false;
         }
+    }
+
+    public boolean sendApprovalPreviewIfReady(long postId) {
+        if (!configured()) {
+            throw new IllegalStateException("Telegram approval is not configured.");
+        }
+        InstagramAutomationService.ApprovalPost post = automation.pendingApprovalForNotice(postId);
+        if (post == null) return false;
+        if ("REEL".equalsIgnoreCase(post.mediaType())
+                && automation.externalReelRendererConfigured()
+                && !automation.hasGeneratedReel(postId)) {
+            return false;
+        }
+        try {
+            sendApprovalNotice(post);
+        } catch (JsonProcessingException e) {
+            throw new IllegalStateException("Unable to encode Telegram approval buttons.", e);
+        }
+        automation.markApprovalSent(postId);
+        return true;
     }
 
     public boolean configured() {
@@ -131,8 +173,10 @@ public class TelegramApprovalService {
         String caption = "Post approval needed\n" + post.title() + "\nScheduled: " + DISPLAY_TIME.format(post.scheduledAt())
                 + " India time\n\n" + post.caption();
         if (caption.length() > 1000) caption = caption.substring(0, 997) + "…";
-        List<List<Map<String, String>>> buttons = List.of(List.of(
-                Map.of("text", "Approve & schedule", "callback_data", "post:approve:" + post.id()),
+        List<List<Map<String, String>>> buttons = List.of(
+            List.of(Map.of("text", "Approve & schedule", "callback_data", "post:approve:" + post.id())),
+            List.of(
+                Map.of("text", "Regenerate fresh Reel", "callback_data", "post:regenerate:" + post.id()),
                 Map.of("text", "Reject", "callback_data", "post:reject:" + post.id())));
         Map<String, Object> markup = Map.of("inline_keyboard", buttons);
         Map<?, ?> response;

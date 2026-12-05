@@ -37,6 +37,7 @@ import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.LinkedMultiValueMap;
 import org.springframework.util.MultiValueMap;
 import org.springframework.web.client.RestTemplate;
@@ -180,13 +181,60 @@ public class InstagramAutomationService {
 
     public long createDraft(Draft d) {
         String type = "REEL".equalsIgnoreCase(d.mediaType()) ? "REEL" : "IMAGE";
+        long postId = insertDraft(d, type);
+        if ("REEL".equals(type) && !githubReelToken.isBlank()) {
+            dispatchReelRenderer(postId, d);
+        }
+        return postId;
+    }
+
+    public Long createScheduledReelDraft(String slotKey, Draft d) {
+        if (slotKey == null || slotKey.isBlank() || slotKey.length() > 40
+                || !"REEL".equalsIgnoreCase(d.mediaType())) {
+            throw new IllegalArgumentException("Invalid scheduled Reel draft.");
+        }
+        List<Long> inserted = jdbc.query("""
+            INSERT INTO instagram_posts(slot_key,title,image_heading,image_subheading,caption,scheduled_at,status,media_type)
+            VALUES(?,?,?,?,?,?,'PENDING_APPROVAL','REEL')
+            ON CONFLICT(slot_key) DO NOTHING
+            RETURNING id
+            """, (row, index) -> row.getLong(1), slotKey, d.title(), d.imageHeading(),
+            d.imageSubheading(), d.caption(), d.scheduledAt());
+        if (inserted.isEmpty()) return null;
+        long postId = inserted.get(0);
+        if (!githubReelToken.isBlank()) {
+            dispatchReelRenderer(postId, d);
+        }
+        return postId;
+    }
+
+    @Transactional
+    public long replacePendingApprovalWithReel(long previousPostId, Draft d) {
+        if (!"REEL".equalsIgnoreCase(d.mediaType())) {
+            throw new IllegalArgumentException("Replacement content must be a Reel.");
+        }
+        if (jdbc.update("""
+                UPDATE instagram_posts
+                SET status='SKIPPED',approval_notified_at=COALESCE(approval_notified_at,CURRENT_TIMESTAMP),
+                    failure_note='Replaced with a newly generated Reel.',updated_at=CURRENT_TIMESTAMP
+                WHERE id=? AND status='PENDING_APPROVAL' AND scheduled_at>CURRENT_TIMESTAMP
+                """, previousPostId) == 0) {
+            throw new IllegalArgumentException("This post is no longer awaiting approval.");
+        }
+        return insertDraft(d, "REEL");
+    }
+
+    public void dispatchReelRendererForDraft(long postId, Draft draft) {
+        if ("REEL".equalsIgnoreCase(draft.mediaType()) && !githubReelToken.isBlank()) {
+            dispatchReelRenderer(postId, draft);
+        }
+    }
+
+    private long insertDraft(Draft d, String type) {
         Long postId = jdbc.queryForObject("""
             INSERT INTO instagram_posts(title,image_heading,image_subheading,caption,scheduled_at,status,media_type)
             VALUES(?,?,?,?,?,'PENDING_APPROVAL',?) RETURNING id
             """, Long.class, d.title(), d.imageHeading(), d.imageSubheading(), d.caption(), d.scheduledAt(), type);
-        if ("REEL".equals(type) && !githubReelToken.isBlank()) {
-            dispatchReelRenderer(postId, d);
-        }
         return postId;
     }
 
@@ -240,6 +288,23 @@ public class InstagramAutomationService {
     public void submitDraftForApproval(long id) {
         if (jdbc.update("UPDATE instagram_posts SET status='PENDING_APPROVAL',approval_notified_at=NULL,updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='DRAFT' AND scheduled_at>CURRENT_TIMESTAMP", id) == 0)
             throw new IllegalArgumentException("Only future drafts can be sent for Telegram approval.");
+    }
+
+    public ApprovalPost pendingApprovalForNotice(long postId) {
+        return DataAccessUtils.singleResult(jdbc.query("""
+            SELECT id,title,image_heading,image_subheading,caption,scheduled_at,COALESCE(media_type,'IMAGE')
+            FROM instagram_posts
+            WHERE id=? AND status='PENDING_APPROVAL' AND approval_notified_at IS NULL
+                AND scheduled_at>CURRENT_TIMESTAMP
+            """, (r,n) -> new ApprovalPost(r.getLong(1),r.getString(2),r.getString(3),r.getString(4),
+                r.getString(5),r.getObject(6,OffsetDateTime.class),r.getString(7)), postId));
+    }
+
+    public boolean isPendingApproval(long postId) {
+        Integer pending = DataAccessUtils.singleResult(jdbc.query(
+            "SELECT 1 FROM instagram_posts WHERE id=? AND status='PENDING_APPROVAL' AND scheduled_at>CURRENT_TIMESTAMP",
+            (r,n) -> r.getInt(1), postId));
+        return pending != null;
     }
 
     public List<ApprovalPost> pendingApprovals() {
@@ -302,6 +367,10 @@ public class InstagramAutomationService {
 
     public boolean externalReelRendererConfigured() {
         return !githubReelToken.isBlank() && reelRenderSecretConfigured;
+    }
+
+    public boolean telegramApprovalConfigured() {
+        return telegramApprovalConfigured;
     }
 
     public boolean hasGeneratedReel(long postId) {

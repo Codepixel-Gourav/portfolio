@@ -42,9 +42,9 @@
         </article>
         <article class="panel">
           <p class="eyebrow">Publishing schedule</p>
-          <h2>2 posts per day</h2>
-          <p class="muted">11:00 AM and 7:00 PM · India time</p>
-          <label class="switch-row"><span>Generate daily post approvals</span><input id="publishing-toggle" type="checkbox"><i aria-hidden="true"></i></label>
+          <h2>2 Reel hunts per day</h2>
+          <p class="muted">11:00 AM and 7:00 PM · India time. Evergreen image slots are separate.</p>
+          <label class="switch-row"><span>Enable Instagram publishing</span><input id="publishing-toggle" type="checkbox"><i aria-hidden="true"></i></label>
           <p class="status" id="publishing-status" role="status"></p>
           <p class="muted" id="approval-help"></p>
         </article>
@@ -57,12 +57,13 @@
 
       <section class="notice panel">
         <strong>Content approach</strong>
-        <p>Initial posts use a curated evergreen engineering library and branded graphics. They do not claim to report live technology news. Each caption invites potential clients to message SystemCraft.</p>
+        <p>Idea Hunter checks previous post topics before creating a fresh, topic-specific Reel. Each draft is rendered for Telegram review and never publishes without your approval.</p>
       </section>
 
       <section class="workspace">
         <article class="panel queue-panel">
-          <div class="section-head"><div><p class="eyebrow">Publishing calendar</p><h2>Posts</h2></div><button id="refresh" class="secondary" type="button">Refresh</button></div>
+          <div class="section-head"><div><p class="eyebrow">Publishing calendar</p><h2>Posts</h2></div><div class="section-actions"><button id="auto-hunt" class="primary" type="button">Auto-Hunt &amp; Create Reel</button><button id="refresh" class="secondary" type="button">Refresh</button></div></div>
+          <p class="status" id="auto-hunt-status" role="status"></p>
           <div id="posts" class="posts"><p class="muted">Loading queue…</p></div>
         </article>
 

@@ -78,6 +78,7 @@ public class AdminSecurityConfig {
                                 "/api/admin/csrf",
                                 "/api/admin/login")
                         .permitAll()
+                        .requestMatchers("/admin/social-studio/**").hasRole("ADMIN")
                         .requestMatchers("/api/admin/**").hasRole("ADMIN")
                         .anyRequest().permitAll())
                 .exceptionHandling(exceptions -> exceptions

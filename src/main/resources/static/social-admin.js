@@ -79,9 +79,10 @@ async function loadOverview() {
   const toggle=document.querySelector('#publishing-toggle');
   toggle.checked=overview.publishingEnabled;
   toggle.disabled=!overview.connected || !overview.telegramApprovalConfigured;
+  document.querySelector('#auto-hunt').disabled=!overview.telegramApprovalConfigured;
   const approvalHelp=document.querySelector('#approval-help');
   if (approvalHelp) approvalHelp.textContent=overview.telegramApprovalConfigured
-    ? 'Each post is sent to your Telegram with Approve and Reject buttons. Nothing publishes without your approval.'
+    ? 'Every post requires Telegram approval. Approved posts publish only while Instagram publishing is enabled.'
     : 'Telegram approval is not configured yet. Add the Telegram bot settings in Render before starting.';
   const queuedCount=document.querySelector('#queued-count');
   if (queuedCount) queuedCount.textContent=overview.queuedCount;
@@ -108,7 +109,7 @@ document.querySelector('#publishing-toggle').addEventListener('change',async eve
   try {
     const result=await api('/api/admin/social/publishing','PUT',{enabled:toggle.checked});
     overview=result;
-    showStatus(actionStatus,toggle.checked?'Daily post approvals enabled. Each post will wait for Telegram approval.':'Publishing paused. Existing queue will not publish.');
+    showStatus(actionStatus,toggle.checked?'Instagram publishing enabled. Posts still require Telegram approval.':'Publishing paused. Existing queue will not publish.');
     await loadOverview();
   } catch(e) { toggle.checked=!toggle.checked; showStatus(actionStatus,e.message,true); }
   finally { toggle.disabled=!overview?.connected; }
@@ -126,6 +127,22 @@ document.querySelector('#draft-form').addEventListener('submit',async event=>{
 });
 
 document.querySelector('#refresh').addEventListener('click',()=>loadOverview().catch(e=>showStatus(actionStatus,e.message,true)));
+document.querySelector('#auto-hunt').addEventListener('click',async event=>{
+  const button=event.currentTarget;
+  const status=document.querySelector('#auto-hunt-status');
+  button.disabled=true;
+  showStatus(status,'Finding a fresh topic and preparing your Reel…');
+  try {
+    const result=await api('/admin/social-studio/auto-generate','POST',{});
+    const time=new Date(result.suggestedScheduleTime).toLocaleString([], {dateStyle:'medium',timeStyle:'short'});
+    showStatus(status,'Created “'+result.title+'” for '+time+' India time. Telegram preview is sent now or after rendering completes.');
+    await loadOverview().catch(e=>showStatus(actionStatus,e.message,true));
+  } catch(e) {
+    showStatus(status,e.message,true);
+  } finally {
+    button.disabled=!overview?.telegramApprovalConfigured;
+  }
+});
 document.querySelector('#logout').addEventListener('click',async()=>{
   try { await api('/api/admin/logout','POST',{}); window.location.reload(); }
   catch(e) { showStatus(actionStatus,e.message,true); }

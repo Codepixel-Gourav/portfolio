@@ -18,7 +18,7 @@ Once deployed and configured, sign in to the portfolio admin and visit `/api/adm
 
 ## Social Studio (Instagram content publishing)
 
-The admin page at /social-admin.html shows the Instagram connection and post queue. It is protected by the existing admin session. Daily post generation stays off by default. When enabled, the scheduler prepares two evergreen engineering posts per day at 11:00 and 19:00 Asia/Kolkata time and maintains a seven-day horizon. Every post starts in `PENDING_APPROVAL`; the Telegram bot sends the branded image, caption and scheduled time with **Approve & schedule** and **Reject** buttons. Only an approval callback from the configured Telegram owner account changes a post to `APPROVED`. The Instagram scheduler publishes an approved post only at its scheduled time. Unapproved posts expire; disabling the schedule cancels pending generated posts and approved scheduled posts. Dashboard actions cannot bypass Telegram approval.
+The admin page at /social-admin.html shows the Instagram connection and post queue. It is protected by the existing admin session. The publishing queue remains off until enabled; when enabled, it prepares two evergreen engineering image posts per day at 11:00 and 19:00 Asia/Kolkata time and maintains a seven-day horizon. Separately, the Idea Hunter creates fresh, non-repeating Reel drafts at 11:00 and 19:00 by default. The dashboard's **Auto-Hunt & Create Reel** button also starts a hunt on demand. Every post starts in `PENDING_APPROVAL`; the Telegram bot sends its preview, caption and scheduled time with **Approve & schedule**, **Regenerate fresh Reel**, and **Reject** buttons. Only an approval callback from the configured Telegram owner account changes a post to `APPROVED`. The Instagram scheduler publishes an approved post only at its scheduled time. Unapproved posts expire; disabling the publishing schedule cancels pending generated queue posts and approved scheduled posts. Dashboard actions cannot bypass Telegram approval.
 
 Configure these Render environment variables before turning on daily post approvals:
 
@@ -30,7 +30,7 @@ Configure these Render environment variables before turning on daily post approv
 
 Keep the bot token and webhook secret only in Render environment settings; never commit or paste them into chat. The Telegram bot API webhook is set to `/webhooks/telegram/instagram` automatically once these values are present.
 
-The initial content library is curated evergreen copy, not live technology news or AI-generated copy. No separate AI provider key is required. One-off content submitted in Social Studio also goes to Telegram for approval.
+The Idea Hunter uses Gemini (`gemini-2.5-flash`) when `GEMINI_API_KEY` is configured and falls back to a curated pool of topic-specific ideas otherwise. It checks previously used titles and graphic headings in PostgreSQL before selecting an idea; it does not claim to report live technology news. Set `AUTO_CONTENT_ENABLED=false` to pause scheduled hunts, or set `AUTO_CONTENT_CRON` to change the cron schedule (default `0 0 11,19 * * *`, Asia/Kolkata). The one-click hunt and Telegram regeneration action remain available while scheduled hunts are paused.
 
 ### Motion-UI Reels
 
