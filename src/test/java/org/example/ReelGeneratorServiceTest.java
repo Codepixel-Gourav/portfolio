@@ -2,6 +2,8 @@ package org.example;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.mock.env.MockEnvironment;
@@ -9,6 +11,8 @@ import org.springframework.mock.env.MockEnvironment;
 import java.io.ByteArrayInputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.lang.reflect.Method;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -73,6 +77,22 @@ class ReelGeneratorServiceTest {
     }
 
     @Test
+    void acceptsThreeAndFiveGeminiScenes() throws Exception {
+        assertEquals(3, parseGeminiStoryboardSceneCount(3, false));
+        assertEquals(5, parseGeminiStoryboardSceneCount(5, false));
+    }
+
+    @Test
+    void trimsLargeGeminiStoryboardsAndPreservesFinalTakeaway() throws Exception {
+        Object parsed = parseGeminiStoryboard(12, true);
+        assertEquals(8, parsedScenes(parsed).size());
+        Object finalScene = parsedScenes(parsed).get(7);
+        Method visualType = finalScene.getClass().getDeclaredMethod("visualType");
+        visualType.setAccessible(true);
+        assertEquals("big_takeaway", visualType.invoke(finalScene));
+    }
+
+    @Test
     void savesMp4UploadToThePostReelPath() throws Exception {
         ReelGeneratorService generator = new ReelGeneratorService(new ObjectMapper(),
             new MockEnvironment().withProperty("reel.output-dir", outputDirectory.toString()));
@@ -97,5 +117,60 @@ class ReelGeneratorServiceTest {
 
         assertThrows(IllegalArgumentException.class,
             () -> generator.saveUploadedReel(52, new ByteArrayInputStream(new byte[16]), 16));
+    }
+
+    private int parseGeminiStoryboardSceneCount(int sceneCount, boolean finalTakeaway) throws Exception {
+        return parsedScenes(parseGeminiStoryboard(sceneCount, finalTakeaway)).size();
+    }
+
+    private Object parseGeminiStoryboard(int sceneCount, boolean finalTakeaway) throws Exception {
+        ObjectMapper mapper = new ObjectMapper();
+        ArrayNode scenes = mapper.createArrayNode();
+        String[] visualTypes = {"flow_diagram", "code_card", "metric_bar", "before_after",
+            "checklist", "big_takeaway"};
+        for (int index = 0; index < sceneCount; index++) {
+            String visualType = finalTakeaway && index == sceneCount - 1
+                ? "big_takeaway" : visualTypes[index % (finalTakeaway ? visualTypes.length - 1 : visualTypes.length)];
+            ObjectNode scene = mapper.createObjectNode()
+                .put("visualType", visualType)
+                .put("badge", finalTakeaway && index == sceneCount - 1 ? "TAKEAWAY" : "SYSTEM FLOW")
+                .put("headline", finalTakeaway && index == sceneCount - 1
+                    ? "One Last Thought" : "Connect Every Moving Part")
+                .put("tone", "cool")
+                .put("pace", "steady")
+                .put("narration", "Pehle input ko samjho, phir process ko clearly map karte hain.");
+            ObjectNode visualData = mapper.createObjectNode();
+            switch (visualType) {
+                case "flow_diagram" -> visualData.putArray("nodes").addObject().put("label", "Input");
+                case "code_card" -> visualData.putArray("codeLines").add("const input = true;");
+                case "metric_bar" -> visualData.putArray("metrics").addObject().put("label", "Focus").put("value", 75);
+                case "before_after" -> visualData.putObject("before").put("label", "Before");
+                case "checklist" -> visualData.putArray("items").addObject().put("label", "Check input");
+                case "big_takeaway" -> visualData.put("takeaway", "Keep the main idea clear.");
+                default -> throw new IllegalStateException("Unexpected visual type");
+            }
+            if ("before_after".equals(visualType)) visualData.putObject("after").put("label", "After");
+            scene.set("visualData", visualData);
+            scenes.add(scene);
+        }
+        ObjectNode response = mapper.createObjectNode();
+        ObjectNode part = mapper.createObjectNode().put("text", mapper.createObjectNode().set("scenes", scenes).toString());
+        response.putArray("candidates").addObject()
+            .putObject("content").putArray("parts").add(part);
+
+        ReelGeneratorService generator = new ReelGeneratorService(mapper,
+            new MockEnvironment().withProperty("gemini.api-key", "")
+                .withProperty("reel.output-dir", outputDirectory.toString()));
+        Method parser = ReelGeneratorService.class.getDeclaredMethod("parseMotionStoryboard",
+            JsonNode.class, String.class, String.class, String.class, String.class);
+        parser.setAccessible(true);
+        return parser.invoke(generator, response, "Title", "Heading", "Subheading", "Caption");
+    }
+
+    @SuppressWarnings("unchecked")
+    private List<Object> parsedScenes(Object storyboard) throws Exception {
+        Method scenes = storyboard.getClass().getDeclaredMethod("scenes");
+        scenes.setAccessible(true);
+        return (List<Object>) scenes.invoke(storyboard);
     }
 }

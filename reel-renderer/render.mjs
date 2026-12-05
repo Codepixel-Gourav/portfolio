@@ -73,8 +73,8 @@ function wordCount(text) {
 }
 
 function validateStoryboard(value) {
-  if (!value || !Array.isArray(value.scenes) || value.scenes.length < 6 || value.scenes.length > 8) {
-    throw new Error("storyboard.json must contain six to eight scenes.");
+  if (!value || !Array.isArray(value.scenes) || value.scenes.length < 3 || value.scenes.length > 8) {
+    throw new Error("storyboard.json must contain three to eight scenes.");
   }
   value.scenes.forEach((scene, index) => {
     const data = scene.visualData;

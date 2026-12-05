@@ -266,14 +266,14 @@ public class ReelGeneratorService {
         lenientMapper.configure(JsonReadFeature.ALLOW_JAVA_COMMENTS.mappedFeature(), true);
         JsonNode storyboardNode = lenientMapper.readTree(json);
         JsonNode scenesNode = storyboardNode == null ? null : storyboardNode.path("scenes");
-        if (scenesNode == null || !scenesNode.isArray()
-                || scenesNode.size() < 6 || scenesNode.size() > 8) {
-            throw new IllegalArgumentException("Gemini storyboard must contain six to eight scenes.");
+        if (scenesNode == null || !scenesNode.isArray() || scenesNode.size() < 3) {
+            throw new IllegalArgumentException("Gemini storyboard must contain at least three scenes.");
         }
 
+        List<JsonNode> selectedScenes = selectStoryboardScenes(scenesNode);
         List<MotionScene> scenes = new ArrayList<>();
         String previousVisualType = "";
-        for (JsonNode scene : scenesNode) {
+        for (JsonNode scene : selectedScenes) {
             String visualType = cleanText(scene.path("visualType").asText(""), 32).toLowerCase(Locale.ROOT);
             String badge = cleanText(scene.path("badge").asText(""), 32);
             String headline = cleanText(scene.path("headline").asText(""), 5000);
@@ -302,6 +302,26 @@ public class ReelGeneratorService {
         String topic = firstNonBlank(cleanText(title, 140), cleanText(heading, 140),
             cleanText(subheading, 140), cleanText(caption, 140));
         return new MotionStoryboard(topic, List.copyOf(scenes));
+    }
+
+    private List<JsonNode> selectStoryboardScenes(JsonNode scenesNode) {
+        List<JsonNode> selected = new ArrayList<>();
+        for (int index = 0; index < Math.min(8, scenesNode.size()); index++) {
+            selected.add(scenesNode.get(index));
+        }
+        JsonNode finalScene = scenesNode.get(scenesNode.size() - 1);
+        if (scenesNode.size() > 8 && isStrongClosingScene(finalScene)) {
+            selected.set(7, finalScene);
+        }
+        return selected;
+    }
+
+    private boolean isStrongClosingScene(JsonNode scene) {
+        String visualType = scene.path("visualType").asText("");
+        String closingText = (scene.path("badge").asText("") + " "
+            + scene.path("headline").asText("")).toLowerCase(Locale.ROOT);
+        return "big_takeaway".equals(visualType)
+            || closingText.matches("(?s).*\\b(cta|takeaway|your turn|next step)\\b.*");
     }
 
     private boolean hasVisualData(String visualType, JsonNode data) {
