@@ -12,6 +12,7 @@ import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestClientException;
+import org.springframework.web.client.RestClientResponseException;
 import org.springframework.web.client.RestTemplate;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.web.util.UriComponentsBuilder;
@@ -164,7 +165,7 @@ public class IdeaHunterService {
         this.jdbc = jdbc;
         this.mapper = mapper;
         this.geminiApiKey = environment.getProperty("gemini.api-key", "").trim();
-        this.geminiModel = environment.getProperty("gemini.model", DEFAULT_MODEL).trim();
+        this.geminiModel = resolveGeminiModel(environment);
         SimpleClientHttpRequestFactory requestFactory = new SimpleClientHttpRequestFactory();
         requestFactory.setConnectTimeout(5000);
         requestFactory.setReadTimeout(30000);
@@ -226,11 +227,29 @@ public class IdeaHunterService {
             if (textNode == null || !textNode.isTextual()) return null;
             JsonNode idea = mapper.readTree(textNode.textValue());
             return parseIdea(idea, requiredPostType);
+        } catch (RestClientResponseException e) {
+            LOG.warn("Gemini idea request failed; model={}, status={}, responseBody={}",
+                geminiModel, e.getStatusCode().value(), geminiErrorBody(e.getResponseBodyAsString()));
+            return null;
         } catch (RestClientException | JsonProcessingException | IllegalArgumentException e) {
             LOG.warn("Gemini idea generation unavailable; using the unused fallback pool. exceptionType={}",
                 e.getClass().getSimpleName());
             return null;
         }
+    }
+
+    private String resolveGeminiModel(Environment environment) {
+        String configuredModel = environment.getProperty("gemini.model", DEFAULT_MODEL).trim();
+        if (configuredModel.isBlank()) return DEFAULT_MODEL;
+        String model = configuredModel.startsWith("models/")
+            ? configuredModel.substring("models/".length()) : configuredModel;
+        return model.isBlank() ? DEFAULT_MODEL : model;
+    }
+
+    private String geminiErrorBody(String responseBody) {
+        if (responseBody == null || responseBody.isBlank()) return "(empty)";
+        String sanitized = responseBody.replaceAll("[\\r\\n\\t]+", " ").trim();
+        return sanitized.length() > 1000 ? sanitized.substring(0, 1000) + "…" : sanitized;
     }
 
     private String buildPrompt(String requiredPostType, Set<String> recentHistory)

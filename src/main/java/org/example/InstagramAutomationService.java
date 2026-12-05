@@ -498,7 +498,13 @@ public class InstagramAutomationService {
             media.add("caption",post.caption());
             media.add("access_token",account.token());
             if (isReel) {
-                ensureReelGenerated(post.id());
+                Path reelFile = ensureReelGenerated(post.id());
+                if (reelFile == null || !Files.isRegularFile(reelFile)) {
+                    throw new IllegalStateException("Instagram Reel videoUrl unavailable: generated video file is missing.");
+                }
+                if (publicBaseUrl.isBlank()) {
+                    throw new IllegalStateException("Instagram Reel videoUrl unavailable: public site URL is not configured.");
+                }
                 String reelUrl = publicBaseUrl + "/api/public/social-reel/" + post.id() + ".mp4";
                 LOG.info("Publishing Instagram Reel; postId={}, reelUrl={}", post.id(), reelUrl);
                 media.add("media_type", "REELS");
@@ -510,41 +516,70 @@ public class InstagramAutomationService {
                 media.add("image_url", imageUrl);
             }
             Map<?,?> created=rest.postForObject(graph("/"+account.igId()+"/media"),new HttpEntity<>(media,headers()),Map.class);
+            throwIfGraphError(created);
             String container=created==null?null:(String)created.get("id");
-            if(container==null||container.isBlank()) throw new IllegalStateException("Media container unavailable.");
+            if(container==null||container.isBlank()) {
+                throw new IllegalStateException("Instagram Graph API create-media response did not include a container id.");
+            }
             if (isReel) {
                 waitForReelContainer(container, account.token());
             }
             MultiValueMap<String,String> publish=new LinkedMultiValueMap<>();
             publish.add("creation_id",container); publish.add("access_token",account.token());
             Map<?,?> result=rest.postForObject(graph("/"+account.igId()+"/media_publish"),new HttpEntity<>(publish,headers()),Map.class);
+            throwIfGraphError(result);
             String mediaId=result==null?null:(String)result.get("id");
-            if(mediaId==null||mediaId.isBlank()) throw new IllegalStateException("Published media id unavailable.");
+            if(mediaId==null||mediaId.isBlank()) {
+                throw new IllegalStateException("Instagram Graph API media_publish response did not include a media id.");
+            }
             jdbc.update("UPDATE instagram_posts SET status='PUBLISHED',instagram_media_id=?,failure_note=NULL,updated_at=CURRENT_TIMESTAMP WHERE id=?",mediaId,post.id());
             LOG.info("Instagram post published; postId={}, mediaType={}",post.id(),post.mediaType());
         } catch(InterruptedException e) {
             Thread.currentThread().interrupt();
-            jdbc.update("UPDATE instagram_posts SET status='FAILED',failure_note='Publishing failed; check provider status before retrying.',updated_at=CURRENT_TIMESTAMP WHERE id=?",post.id());
-            LOG.warn("Instagram post publish interrupted; postId={}",post.id());
+            markPostFailed(post.id(), "Publishing interrupted while waiting for Instagram Reel processing.");
         } catch(RestClientResponseException e) {
-            jdbc.update("UPDATE instagram_posts SET status='FAILED',failure_note='Publishing failed; check provider status before retrying.',updated_at=CURRENT_TIMESTAMP WHERE id=?",post.id());
-            LOG.error("Instagram post publish failed; postId={}, status={}, responseBody={}",
-                post.id(), e.getStatusCode(), sanitizedMetaErrorBody(e.getResponseBodyAsString()));
+            markPostFailed(post.id(), "Instagram Graph API HTTP " + e.getStatusCode().value()
+                + ": " + sanitizedMetaErrorBody(e.getResponseBodyAsString()));
         } catch(Exception e) {
-            jdbc.update("UPDATE instagram_posts SET status='FAILED',failure_note='Publishing failed; check provider status before retrying.',updated_at=CURRENT_TIMESTAMP WHERE id=?",post.id());
-            LOG.error("Instagram post publish failed; postId={}, exceptionType={}",post.id(),e.getClass().getSimpleName());
+            String reason = e.getMessage() == null || e.getMessage().isBlank()
+                ? e.getClass().getSimpleName() : e.getMessage();
+            markPostFailed(post.id(), sanitizedMetaErrorBody(reason));
         }
+    }
+
+    void markPostFailed(long postId, String reason) {
+        String failureReason = reason == null || reason.isBlank()
+            ? "Publishing failed without a provider error message." : sanitizedMetaErrorBody(reason);
+        LOG.error("Instagram post publishing failed; postId={}, reason={}", postId, failureReason);
+        jdbc.update("""
+            UPDATE instagram_posts
+            SET status='FAILED',failure_note=?,updated_at=CURRENT_TIMESTAMP
+            WHERE id=? AND status='PUBLISHING'
+            """, failureReason, postId);
+    }
+
+    private void throwIfGraphError(Map<?, ?> response) {
+        if (response == null || !(response.get("error") instanceof Map<?, ?> error)) return;
+        Object message = error.get("message");
+        Object type = error.get("type");
+        Object code = error.get("code");
+        String detail = message == null ? error.toString() : message.toString();
+        if (type != null) detail += " (type=" + type + ")";
+        if (code != null) detail += " (code=" + code + ")";
+        throw new IllegalStateException("Instagram Graph API error: " + sanitizedMetaErrorBody(detail));
     }
 
     private String sanitizedMetaErrorBody(String responseBody) {
         if (responseBody == null || responseBody.isBlank()) return "(empty)";
         String sanitized = responseBody
             .replaceAll("(?i)(access(?:_|%5f)token\\s*[\"']?\\s*(?:=|:|%3d)\\s*[\"']?)[^&\\s,\"'}]+", "$1[REDACTED]")
-            .replaceAll("(?i)(Bearer\\s+)[A-Za-z0-9._~+/-]+=*", "$1[REDACTED]");
+            .replaceAll("(?i)(Bearer\\s+)[A-Za-z0-9._~+/-]+=*", "$1[REDACTED]")
+            .replaceAll("[\\r\\n\\t]+", " ")
+            .trim();
         return sanitized.length() > 1000 ? sanitized.substring(0, 1000) + "…" : sanitized;
     }
 
-    private void waitForReelContainer(String containerId, String accessToken) throws InterruptedException {
+    void waitForReelContainer(String containerId, String accessToken) throws InterruptedException {
         for (int attempt = 0; attempt < 24; attempt++) {
             URI statusUri = UriComponentsBuilder.fromUriString("https://graph.facebook.com")
                     .pathSegment(graphVersion, containerId)
@@ -552,17 +587,23 @@ public class InstagramAutomationService {
                     .queryParam("access_token", accessToken)
                     .build().encode().toUri();
             Map<?, ?> statusResp = rest.getForObject(statusUri, Map.class);
+            throwIfGraphError(statusResp);
             String code = statusResp == null || statusResp.get("status_code") == null
                     ? "" : statusResp.get("status_code").toString();
+            if (code.isBlank()) {
+                throw new IllegalStateException(
+                    "Instagram Reel container status response did not include status_code.");
+            }
             if ("FINISHED".equalsIgnoreCase(code)) {
                 return;
             }
             if ("ERROR".equalsIgnoreCase(code) || "EXPIRED".equalsIgnoreCase(code)) {
-                throw new IllegalStateException("Instagram Reel container failed with status: " + code);
+                throw new IllegalStateException("Instagram Reel container failed with status_code: " + code);
             }
             if (attempt < 23) Thread.sleep(5000L);
         }
-        throw new IllegalStateException("Timed out waiting for Instagram Reel container to finish processing.");
+        throw new IllegalStateException(
+            "Timed out waiting for Instagram Reel container status_code FINISHED after 24 polls.");
     }
 
     private Account account() {
