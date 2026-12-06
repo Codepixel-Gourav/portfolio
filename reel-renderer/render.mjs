@@ -1,6 +1,5 @@
 import { spawn } from "node:child_process";
-import { once } from "node:events";
-import { access, appendFile, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { access, appendFile, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { chromium } from "playwright";
@@ -65,21 +64,26 @@ function run(command, args, timeoutMs = 45_000) {
   });
 }
 
-function waitForChild(child, timeoutMs = 120_000) {
+function waitForChild(child, timeoutMs = 180_000, progressLabel = "FFmpeg encoding") {
   return new Promise((resolve, reject) => {
     let stderr = "";
     let settled = false;
+    const startedAt = Date.now();
     const finish = (error) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      clearInterval(progressTimer);
       if (error) reject(error);
       else resolve();
     };
     const timer = setTimeout(() => {
       child.kill("SIGKILL");
-      finish(new Error(`ffmpeg timed out after ${Math.round(timeoutMs / 1000)} seconds.`));
+      finish(new Error(`FFmpeg encoding timed out after ${Math.round(timeoutMs / 1000)} seconds.`));
     }, timeoutMs);
+    const progressTimer = setInterval(() => {
+      console.log(`[${progressLabel}] still running; elapsed ${((Date.now() - startedAt) / 1000).toFixed(1)}s`);
+    }, 15_000);
     child.stderr.setEncoding("utf8").on("data", (chunk) => {
       stderr = (stderr + chunk).slice(-4000);
     });
@@ -299,10 +303,6 @@ function concatQuote(filePath) {
   return `'${filePath.replaceAll("'", "'\\''")}'`;
 }
 
-async function waitForDrain(stream) {
-  await once(stream, "drain");
-}
-
 async function main() {
   const storyboard = await runStage("storyboard JSON parsing and validation", async () => {
     let value;
@@ -389,11 +389,50 @@ async function main() {
       return newPage;
     });
 
-    console.log(`[2/4] Rendering frames at ${captureFrameRate} FPS...`);
+    const frameCount = Math.ceil(totalDuration * captureFrameRate) + 2;
+    const frameDir = path.join(workDir, "frames");
+    const framePattern = path.join(frameDir, "frame-%04d.jpg");
+    await mkdir(frameDir);
+    console.log(`[2/4] Rendering ${frameCount} JPEG frames at ${captureFrameRate} FPS...`);
+    const frameStartedAt = Date.now();
+    let renderedFrames = 0;
+    await runStage("Playwright frame rendering", async () => {
+      try {
+        for (let frame = 0; frame < frameCount; frame += 1) {
+          if (Date.now() - frameStartedAt >= 180_000) {
+            throw new Error(`Frame rendering exceeded 180 seconds after ${renderedFrames}/${frameCount} frames.`);
+          }
+          const timeMs = frame * 1000 / captureFrameRate;
+          await withTimeout(
+            page.evaluate((currentTime) => window.__SET_TIME__(currentTime), timeMs),
+            10_000,
+            `Updating frame ${frame + 1}`,
+          );
+          const image = await withTimeout(
+            page.screenshot({ type: "jpeg", quality: 82, animations: "disabled", timeout: 10_000 }),
+            12_000,
+            `Capturing frame ${frame + 1}`,
+          );
+          await writeFile(path.join(frameDir, `frame-${String(frame + 1).padStart(4, "0")}.jpg`), image);
+          renderedFrames = frame + 1;
+          if (renderedFrames % Math.max(1, Math.floor(frameCount / 10)) === 0 || renderedFrames === frameCount) {
+            const elapsedSeconds = ((Date.now() - frameStartedAt) / 1000).toFixed(1);
+            console.log(`[frames] ${renderedFrames}/${frameCount} captured in ${elapsedSeconds}s`);
+          }
+        }
+      } catch (error) {
+        const elapsedSeconds = ((Date.now() - frameStartedAt) / 1000).toFixed(1);
+        throw new Error(`Frame ${renderedFrames + 1}/${frameCount} failed after ${elapsedSeconds}s: ${error.message}`);
+      }
+    });
+    console.log(`[frames] Finished ${renderedFrames}/${frameCount} frames in ${((Date.now() - frameStartedAt) / 1000).toFixed(1)}s`);
+
+    console.log(`[3/4] Encoding ${frameCount} JPEG frames to MP4 at ${frameRate} FPS...`);
+    const encodingStartedAt = Date.now();
     const output = spawn("ffmpeg", [
       "-hide_banner", "-loglevel", "error", "-y",
-      "-thread_queue_size", "512", "-f", "image2pipe", "-vcodec", "mjpeg",
-      "-framerate", String(captureFrameRate), "-i", "pipe:0",
+      "-thread_queue_size", "512", "-framerate", String(captureFrameRate),
+      "-start_number", "1", "-i", framePattern,
       "-thread_queue_size", "512", "-i", audioPath,
       "-thread_queue_size", "512", "-f", "lavfi", "-i",
       `sine=frequency=55:sample_rate=44100:duration=${totalDuration}:amplitude=1,volume=-25dB,tremolo=f=0.75:d=0.2`,
@@ -404,44 +443,11 @@ async function main() {
       "-preset", "ultrafast", "-crf", "28", "-threads", "1", "-pix_fmt", "yuv420p",
       "-c:a", "aac", "-b:a", "128k", "-ar", "44100", "-ac", "2",
       "-shortest", "-movflags", "+faststart", outputPath,
-    ], { stdio: ["pipe", "ignore", "pipe"] });
-    let ffmpegError;
-    const ffmpegDone = waitForChild(output).catch((error) => { ffmpegError = error; });
-    const frameCount = Math.ceil(totalDuration * captureFrameRate) + 2;
-    console.log("[3/4] Encoding MP4 at 24 FPS while frames stream...");
-    let currentFrame = 0;
-    try {
-      for (let frame = 0; frame < frameCount; frame += 1) {
-        currentFrame = frame + 1;
-        if (ffmpegError) throw ffmpegError;
-        const timeMs = frame * 1000 / captureFrameRate;
-        await withTimeout(
-          page.evaluate((currentTime) => window.__SET_TIME__(currentTime), timeMs),
-          10_000,
-          `Updating frame ${frame + 1}`,
-        );
-        const image = await withTimeout(
-          page.screenshot({ type: "jpeg", quality: 82, animations: "disabled", timeout: 10_000 }),
-          12_000,
-          `Capturing frame ${frame + 1}`,
-        );
-        if (!output.stdin.write(image)) {
-          await withTimeout(waitForDrain(output.stdin), 30_000, "Waiting for FFmpeg input");
-        }
-        if ((frame + 1) % Math.max(1, Math.floor(frameCount / 4)) === 0 || frame + 1 === frameCount) {
-          console.log(`  Frames ${frame + 1}/${frameCount}`);
-        }
-      }
-      output.stdin.end();
-      await ffmpegDone;
-      if (ffmpegError) throw ffmpegError;
-    } catch (error) {
-      output.stdin.destroy();
-      output.kill();
-      await ffmpegDone;
-      console.error(`[ffmpeg/frame rendering] failed at frame ${currentFrame}/${frameCount}: ${error.message}`);
-      throw error;
-    }
+    ], { stdio: ["ignore", "ignore", "pipe"] });
+    await runStage("FFmpeg MP4 encoding", async () => {
+      await waitForChild(output, 180_000, `ffmpeg ${frameCount} frames`);
+      console.log(`[ffmpeg] Encoded ${frameCount} frames in ${((Date.now() - encodingStartedAt) / 1000).toFixed(1)}s`);
+    });
     const outputStats = await stat(outputPath);
     if (outputStats.size === 0) throw new Error("FFmpeg created an empty Reel.");
     console.log(`Rendered ${frameCount} captured frames at ${captureFrameRate} FPS, encoded at ${frameRate} FPS to ${outputPath}`);

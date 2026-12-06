@@ -22,7 +22,7 @@ concurrency:
 jobs:
   render:
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 15
     steps:
       - name: Check out source
         id: checkout
@@ -78,7 +78,7 @@ jobs:
 
       - name: Render Reel
         id: render
-        timeout-minutes: 4
+        timeout-minutes: 7
         run: npm run render
         working-directory: reel-renderer
 
