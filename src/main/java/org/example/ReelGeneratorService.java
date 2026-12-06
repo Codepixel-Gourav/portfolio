@@ -5,6 +5,8 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.core.json.JsonReadFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.core.env.Environment;
@@ -51,6 +53,13 @@ public class ReelGeneratorService {
     private static final String DEFAULT_MODEL = "gemini-3.5-flash-lite";
     private static final String DEFAULT_VOICE = "en-us";
     private static final String DEFAULT_OUTPUT_DIR = "/tmp/systemcraft-reels";
+    private static final Set<String> FACELESS_STYLES = Set.of(
+        "night-file", "deep-dive", "paper-atlas", "inside-out", "stick-story", "tall-tale");
+    private static final Set<String> FACELESS_SHOT_KINDS = Set.of(
+        "hook", "diagram", "contrast", "process", "evidence", "reveal", "takeaway", "close");
+    private static final Set<String> FACELESS_CUES = Set.of(
+        "whoosh", "slide", "pop", "plop", "gulp", "boing", "bubbles", "sizzle", "sparkle",
+        "thud", "slam", "tock", "zip", "alarm", "inhale", "heartbeat");
     private static final int WIDTH = 1080;
     private static final int HEIGHT = 1920;
     private static final long MAX_REEL_UPLOAD_BYTES = 100L * 1024L * 1024L;
@@ -159,14 +168,261 @@ public class ReelGeneratorService {
     }
 
     public String generateMotionStoryboard(String title, String heading, String subheading, String caption) {
-        MotionStoryboard storyboard = geminiApiKey.isBlank()
-            ? fallbackStoryboard(title, heading, subheading, caption)
-            : createMotionStoryboard(title, heading, subheading, caption);
+        ObjectNode storyboard = geminiApiKey.isBlank()
+            ? fallbackFacelessStoryboard(title, heading, subheading, caption)
+            : createFacelessStoryboard(title, heading, subheading, caption);
         try {
             return mapper.writeValueAsString(storyboard);
         } catch (JsonProcessingException e) {
-            throw new IllegalStateException("Unable to serialize the Reel storyboard.", e);
+            throw new IllegalStateException("Unable to serialize the faceless Reel storyboard.", e);
         }
+    }
+
+    private ObjectNode createFacelessStoryboard(String title, String heading, String subheading, String caption) {
+        try {
+            URI uri = UriComponentsBuilder.fromUriString(GEMINI_ENDPOINT)
+                .queryParam("key", geminiApiKey)
+                .buildAndExpand(geminiModel)
+                .encode()
+                .toUri();
+            Map<String, Object> request = Map.of(
+                "contents", List.of(Map.of("parts", List.of(Map.of(
+                    "text", buildFacelessStoryboardPrompt(title, heading, subheading, caption))))),
+                "generationConfig", Map.of("responseMimeType", "application/json", "temperature", 0.75)
+            );
+            HttpHeaders headers = new HttpHeaders();
+            headers.setContentType(MediaType.APPLICATION_JSON);
+            JsonNode response = geminiClient.postForObject(uri, new HttpEntity<>(request, headers), JsonNode.class);
+            JsonNode responseText = response == null ? null
+                : response.path("candidates").path(0).path("content").path("parts").path(0).path("text");
+            if (responseText == null || !responseText.isTextual()) {
+                throw new IllegalArgumentException("Gemini response did not contain a faceless storyboard.");
+            }
+            ObjectMapper lenientMapper = mapper.copy();
+            lenientMapper.configure(JsonReadFeature.ALLOW_TRAILING_COMMA.mappedFeature(), true);
+            lenientMapper.configure(JsonReadFeature.ALLOW_SINGLE_QUOTES.mappedFeature(), true);
+            lenientMapper.configure(JsonReadFeature.ALLOW_UNQUOTED_FIELD_NAMES.mappedFeature(), true);
+            lenientMapper.configure(JsonReadFeature.ALLOW_JAVA_COMMENTS.mappedFeature(), true);
+            return normalizeFacelessStoryboard(lenientMapper.readTree(extractJsonObject(responseText.textValue())),
+                title, heading, subheading, caption);
+        } catch (RestClientResponseException e) {
+            LOG.warn("Gemini faceless storyboard request failed; model={}, status={}, responseBody={}",
+                geminiModel, e.getStatusCode().value(), geminiErrorBody(e.getResponseBodyAsString()));
+            return fallbackFacelessStoryboard(title, heading, subheading, caption);
+        } catch (RestClientException | JsonProcessingException | IllegalArgumentException e) {
+            LOG.warn("Gemini faceless storyboard generation or parsing failed; using structured fallback. model={}, "
+                + "exceptionType={}, message={}", geminiModel, e.getClass().getName(), e.getMessage(), e);
+            return fallbackFacelessStoryboard(title, heading, subheading, caption);
+        }
+    }
+
+    private ObjectNode normalizeFacelessStoryboard(JsonNode generated, String title, String heading,
+                                                    String subheading, String caption) {
+        String style = cleanText(generated.path("style").asText(""), 32).toLowerCase(Locale.ROOT);
+        JsonNode generatedLines = generated.path("lines");
+        JsonNode generatedShots = generated.path("shots");
+        JsonNode generatedCues = generated.path("cues");
+        if (!FACELESS_STYLES.contains(style) || !generatedLines.isArray()
+                || generatedLines.size() < 9 || generatedLines.size() > 12
+                || !generatedShots.isArray() || generatedShots.size() != generatedLines.size()
+                || !generatedCues.isArray() || generatedCues.size() > generatedLines.size() * 2) {
+            throw new IllegalArgumentException("Gemini faceless storyboard has invalid style, lines, shots, or cues.");
+        }
+
+        ArrayNode lines = mapper.createArrayNode();
+        int totalWords = 0;
+        StringBuilder narration = new StringBuilder();
+        for (JsonNode line : generatedLines) {
+            String text = cleanText(line.path("text").asText(""), 500);
+            int words = wordCount(text);
+            if (words < 8 || words > 16 || !text.matches("(?s).*\\p{Punct}$")
+                    || text.matches("(?i).*\\b(scene|storyboard|narration|video)\\b.*")
+                    || !text.matches("(?s)[\\p{IsLatin}\\p{M}\\p{N}\\p{Punct}\\s]+")) {
+                throw new IllegalArgumentException("Gemini faceless narration contains a malformed line.");
+            }
+            totalWords += words;
+            narration.append(' ').append(text);
+            ObjectNode normalizedLine = mapper.createObjectNode();
+            normalizedLine.put("text", text);
+            String caps = cleanText(line.path("caps").asText(""), 300);
+            normalizedLine.put("caps", caps.isBlank() ? autoCaptions(text) : caps);
+            lines.add(normalizedLine);
+        }
+        if (totalWords < 85 || totalWords > 115 || leaksRawTitle(narration.toString(), title)) {
+            throw new IllegalArgumentException("Gemini faceless narration has an invalid length or repeats the raw title.");
+        }
+
+        ArrayNode shots = mapper.createArrayNode();
+        for (JsonNode shot : generatedShots) {
+            String kind = cleanText(shot.path("kind").asText(""), 24).toLowerCase(Locale.ROOT);
+            String headline = cleanText(shot.path("headline").asText(""), 100);
+            String detail = cleanText(shot.path("detail").asText(""), 120);
+            String accent = cleanText(shot.path("accent").asText(""), 40);
+            if (!FACELESS_SHOT_KINDS.contains(kind) || wordCount(headline) < 1 || wordCount(headline) > 6
+                    || wordCount(detail) > 10 || headline.length() > 48 || detail.length() > 72) {
+                throw new IllegalArgumentException("Gemini faceless storyboard contains an invalid shot descriptor.");
+            }
+            ObjectNode normalizedShot = mapper.createObjectNode();
+            normalizedShot.put("kind", kind);
+            normalizedShot.put("headline", headline);
+            normalizedShot.put("detail", detail);
+            normalizedShot.put("accent", accent);
+            shots.add(normalizedShot);
+        }
+
+        ArrayNode cues = mapper.createArrayNode();
+        for (JsonNode cue : generatedCues) {
+            int line = cue.path("line").asInt(-1);
+            String type = cleanText(cue.path("type").asText(""), 24).toLowerCase(Locale.ROOT);
+            double gain = cue.path("gain").asDouble(0.5);
+            double duration = cue.path("dur").asDouble(0.4);
+            if (line < 0 || line >= lines.size() || !FACELESS_CUES.contains(type)
+                    || !Double.isFinite(gain) || gain < 0.1 || gain > 0.9
+                    || !Double.isFinite(duration) || duration < 0.05 || duration > 4.0) {
+                throw new IllegalArgumentException("Gemini faceless storyboard contains an invalid sound cue.");
+            }
+            ObjectNode normalizedCue = mapper.createObjectNode();
+            normalizedCue.put("line", line);
+            normalizedCue.put("type", type);
+            normalizedCue.put("gain", gain);
+            normalizedCue.put("dur", duration);
+            cues.add(normalizedCue);
+        }
+        return facelessPayload(style, title, heading, subheading, caption, lines, shots, cues);
+    }
+
+    private ObjectNode fallbackFacelessStoryboard(String title, String heading, String subheading, String caption) {
+        String style = fallbackStyle(title, heading, subheading, caption);
+        String[] narration = {
+            "Pehli nazar mein flow simple hai, par asli risk andar chhupa hota hai.",
+            "Request aati hai, har service context aage pass karti hai.",
+            "Signal miss ho, toh result sahi dikhkar bhi galat ho sakta hai.",
+            "Trace karo, data kahan se aaya aur kis rule se guzra.",
+            "Har handoff par validation rakho, unexpected input chupchaap aage na badhe.",
+            "Retries safe banao, kyunki timeout hamesha failure nahi hota.",
+            "Stable identifiers duplicate actions rokte hain, audit trail poori journey dikhata hai.",
+            "Speed ke saath failures aur recovery bhi measure karo.",
+            "Exception aaye toh guess nahi, system ko safely rokna chahiye.",
+            "Chhote checks flow reliable banate hain, bina complexity badhaye."
+        };
+        String[] kinds = {"hook", "diagram", "contrast", "process", "evidence",
+            "process", "reveal", "diagram", "takeaway", "close"};
+        String[] headlines = {"Ek chhota gap", "Request ka safar", "Signal kahan toota",
+            "Data ko trace karo", "Har handoff validate", "Safe retries rakho",
+            "Duplicate action roko", "Metrics ko dekho", "Safe stop choose karo", "Flow ko reliable banao"};
+        String[] details = {"Risk aksar chup rehta hai", "Context services ke beech jaata hai",
+            "Galat result sahi lag sakta hai", "Source aur rule dono dekho",
+            "Unexpected input ko roko", "Timeout final failure nahi",
+            "Audit se poori journey dikhe", "Recovery bhi measure karo",
+            "Guess karne ki zaroorat nahi", "Kam complexity, zyada bharosa"};
+        ArrayNode lines = mapper.createArrayNode();
+        ArrayNode shots = mapper.createArrayNode();
+        ArrayNode cues = mapper.createArrayNode();
+        for (int i = 0; i < narration.length; i++) {
+            ObjectNode line = mapper.createObjectNode();
+            line.put("text", narration[i]);
+            line.put("caps", autoCaptions(narration[i]));
+            lines.add(line);
+            ObjectNode shot = mapper.createObjectNode();
+            shot.put("kind", kinds[i]);
+            shot.put("headline", headlines[i]);
+            shot.put("detail", details[i]);
+            shot.put("accent", i == narration.length - 1 ? "close" : "signal");
+            shots.add(shot);
+            ObjectNode cue = mapper.createObjectNode();
+            cue.put("line", i);
+            cue.put("type", i == 0 ? "pop" : i == narration.length - 1 ? "thud" : "whoosh");
+            cue.put("gain", 0.45);
+            cue.put("dur", 0.35);
+            cues.add(cue);
+        }
+        return facelessPayload(style, title, heading, subheading, caption, lines, shots, cues);
+    }
+
+    private ObjectNode facelessPayload(String style, String title, String heading, String subheading, String caption,
+                                       ArrayNode lines, ArrayNode shots, ArrayNode cues) {
+        String music = switch (style) {
+            case "night-file", "deep-dive" -> "tension";
+            default -> "bed";
+        };
+        ObjectNode script = mapper.createObjectNode();
+        script.put("title", displayText(firstNonBlank(cleanSourceText(title), cleanSourceText(heading),
+            "A System Worth Trusting"), 100));
+        script.put("voice", "hi-IN-MadhurNeural");
+        script.put("speed", 1.0);
+        script.put("lead", 0.45);
+        script.put("outro", 0.9);
+        script.put("gap", 0.3);
+        script.put("music", music);
+        script.set("sources", mapper.createArrayNode());
+        script.set("lines", lines);
+
+        ObjectNode payload = mapper.createObjectNode();
+        payload.put("style", style);
+        payload.put("title", script.path("title").asText());
+        payload.set("script", script);
+        payload.set("shots", shots);
+        payload.set("cues", cues);
+        return payload;
+    }
+
+    private String fallbackStyle(String title, String heading, String subheading, String caption) {
+        String topic = (cleanSourceText(title) + " " + cleanSourceText(heading) + " "
+            + cleanSourceText(subheading) + " " + cleanSourceText(caption)).toLowerCase(Locale.ROOT);
+        if (topic.matches("(?s).*(history|historical|century|empire|war|ancient|event).*")) return "paper-atlas";
+        if (topic.matches("(?s).*(survival|power outage|emergency|safety|what would you do).*")) return "stick-story";
+        if (topic.matches("(?s).*(mystery|unsolved|crime|case file|disappearance).*")) return "night-file";
+        if (topic.matches("(?s).*(funny|comedy|storytime|loophole|true story).*")) return "tall-tale";
+        if (topic.matches("(?s).*(health|body|science|medical|biology).*")) return "deep-dive";
+        return "night-file";
+    }
+
+    private boolean leaksRawTitle(String narration, String title) {
+        String normalizedTitle = cleanSourceText(title).toLowerCase(Locale.ROOT).replaceAll("[^\\p{L}\\p{N}]+", " ").trim();
+        String normalizedNarration = narration.toLowerCase(Locale.ROOT).replaceAll("[^\\p{L}\\p{N}]+", " ").trim();
+        return normalizedTitle.split("\\s+").length > 1 && normalizedNarration.contains(normalizedTitle);
+    }
+
+    private String autoCaptions(String text) {
+        String[] words = cleanText(text, 500).split("\\s+");
+        List<String> chunks = new ArrayList<>();
+        for (int i = 0; i < words.length; i += 3) {
+            int end = Math.min(words.length, i + 3);
+            String chunk = String.join(" ", java.util.Arrays.copyOfRange(words, i, end)).toUpperCase(Locale.ROOT);
+            int lastSpace = chunk.lastIndexOf(' ');
+            chunks.add((lastSpace < 0 ? "" : chunk.substring(0, lastSpace + 1)) + "*"
+                + (lastSpace < 0 ? chunk : chunk.substring(lastSpace + 1)));
+        }
+        return String.join(" | ", chunks);
+    }
+
+    private String buildFacelessStoryboardPrompt(String title, String heading, String subheading, String caption) {
+        return """
+            Create an original 35-45 second faceless creator Reel about this subject. Return JSON only.
+            Pick exactly one style from: night-file, deep-dive, paper-atlas, inside-out, stick-story, tall-tale.
+            Match history to paper-atlas; crime or mystery to night-file; science/body to deep-dive or inside-out;
+            practical survival to stick-story; funny true stories to tall-tale. For technical, system-design,
+            backend, or SaaS subjects prefer night-file or deep-dive. Use night-file if uncertain.
+            Write 9-12 natural, conversational Hinglish lines in Roman script, 85-115 spoken words total.
+            Speak like a helpful Indian creator explaining one useful idea to a friend, with connecting phrases;
+            no list-like fragments, repeated filler, invented facts, unsupported numbers, or generic CTA.
+            Do not repeat the raw title as a phrase in narration. Do not copy any creator or source script.
+            Lines are natural cut points. Each line needs text and caps; caps uses 1-3 words per chunk separated
+            with | and exactly one * highlighted word in each chunk.
+            Return one safe shot descriptor per line: kind (hook, diagram, contrast, process, evidence, reveal,
+            takeaway, close), headline (1-6 words, <=48 chars), detail (<=10 words, <=72 chars), accent (<=40 chars).
+            Return 1-2 sound cues per line at most, each {line: zero-based integer, type: supported cue name,
+            gain: 0.1-0.9, dur: 0.05-4.0}. Supported cues: whoosh, slide, pop, plop, gulp, boing, bubbles,
+            sizzle, sparkle, thud, slam, tock, zip, alarm, inhale, heartbeat. These are data only; never output code.
+            Schema: {"style":"night-file","lines":[{"text":"...","caps":"..."}],
+              "shots":[{"kind":"hook","headline":"...","detail":"...","accent":"..."}],
+              "cues":[{"line":0,"type":"whoosh","gain":0.5,"dur":0.35}]}
+            Source title: %s
+            Heading: %s
+            Subheading: %s
+            Caption: %s
+            """.formatted(cleanSourceText(title), cleanSourceText(heading),
+                cleanSourceText(subheading), cleanSourceText(caption));
     }
 
     public Path saveUploadedReel(long postId, InputStream input, long contentLength) throws IOException {

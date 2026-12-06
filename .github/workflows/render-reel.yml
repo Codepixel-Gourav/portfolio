@@ -8,9 +8,20 @@ on:
         required: true
         type: string
       storyboard_b64:
-        description: Base64-encoded Motion-UI storyboard JSON
+        description: Base64-encoded faceless-shorts storyboard and script
         required: true
         type: string
+      style:
+        description: Selected faceless-shorts rendering style
+        required: true
+        type: choice
+        options:
+          - night-file
+          - deep-dive
+          - paper-atlas
+          - inside-out
+          - stick-story
+          - tall-tale
 
 permissions:
   contents: read
@@ -22,7 +33,7 @@ concurrency:
 jobs:
   render:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 60
     steps:
       - name: Check out source
         id: checkout
@@ -31,7 +42,7 @@ jobs:
         id: setup_node
         uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version: "22"
       - name: Set up Python
         id: setup_python
         uses: actions/setup-python@v5
@@ -39,52 +50,58 @@ jobs:
           python-version: "3.12"
       - name: Install rendering tools
         id: install_tools
-        timeout-minutes: 4
+        timeout-minutes: 15
         run: |
           set -Eeuo pipefail
           trap 'status=$?; echo "::error::Rendering dependency installation failed (exit $status)." >&2; exit "$status"' ERR
-          echo "[dependencies] Installing FFmpeg, speech synthesis, and Hindi-capable fonts..."
+          echo "[dependencies] Installing FFmpeg, fonts, and speech synthesis dependencies..."
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ffmpeg espeak-ng fontconfig fonts-noto-core fonts-noto-color-emoji
+          sudo apt-get install -y --no-install-recommends ffmpeg fontconfig fonts-noto-core fonts-noto-color-emoji fonts-crosextra-caladea
           python -m pip install --upgrade pip
-          python -m pip install gTTS edge-tts
+          python -m pip install edge-tts numpy scipy
           npm ci --no-audit --no-fund
-          echo "[dependencies] Installing Playwright Chromium and Ubuntu browser dependencies..."
+          echo "[dependencies] Installing headless Chromium and Ubuntu browser dependencies..."
           npx playwright install --with-deps chromium
           command -v ffmpeg >/dev/null || { echo "::error::ffmpeg is missing after installation." >&2; exit 1; }
           command -v ffprobe >/dev/null || { echo "::error::ffprobe is missing after installation." >&2; exit 1; }
-          command -v espeak-ng >/dev/null || { echo "::error::espeak-ng is missing after installation." >&2; exit 1; }
           fc-list : family | grep -qi "Noto Sans Devanagari" || { echo "::error::Noto Sans Devanagari font is missing." >&2; exit 1; }
-          python -c "import edge_tts; from gtts import gTTS" || { echo "::error::Python edge-tts/gTTS packages are missing." >&2; exit 1; }
-          echo "[dependencies] Rendering tools, audio providers, fonts, and Chromium are ready."
+          fc-list : family | grep -qi "Caladea" || { echo "::error::Caladea font is missing." >&2; exit 1; }
+          python -c "import edge_tts, numpy, scipy" || { echo "::error::Python edge-tts/numpy/scipy packages are missing." >&2; exit 1; }
+          CHROME="$(node --input-type=module -e 'import { chromium } from "playwright"; console.log(chromium.executablePath());')"
+          test -x "$CHROME" || { echo "::error::Playwright Chromium binary is missing." >&2; exit 1; }
+          echo "CHROME=$CHROME" >> "$GITHUB_ENV"
+          echo "[dependencies] Rendering tools, neural voice, fonts, and Chromium are ready."
         working-directory: reel-renderer
 
       - name: Write storyboard
         id: storyboard
         env:
           STORYBOARD_B64: ${{ inputs.storyboard_b64 }}
+          STYLE: ${{ inputs.style }}
         run: |
           set -Eeuo pipefail
-          echo "[storyboard] Decoding and validating storyboard JSON..."
+          echo "[storyboard] Decoding and validating faceless-shorts storyboard JSON..."
           if ! printf '%s' "$STORYBOARD_B64" | base64 --decode > reel-renderer/storyboard.json; then
             echo "::error::Could not decode storyboard_b64." >&2
             exit 1
           fi
-          if ! python -m json.tool reel-renderer/storyboard.json > /dev/null; then
-            echo "::error::Decoded storyboard is not valid JSON." >&2
+          if ! python -c 'import json,os,sys; p=json.load(open(sys.argv[1],encoding="utf-8")); s=os.environ["STYLE"]; assert p.get("style")==s, "dispatch style does not match storyboard"; assert s in {"night-file","deep-dive","paper-atlas","inside-out","stick-story","tall-tale"}' reel-renderer/storyboard.json; then
+            echo "::error::Storyboard JSON or selected style is invalid." >&2
             exit 1
           fi
           echo "[storyboard] JSON is valid."
 
       - name: Render Reel
         id: render
-        timeout-minutes: 7
-        run: npm run render
+        timeout-minutes: 50
+        env:
+          STYLE: ${{ inputs.style }}
+        run: npm run render -- storyboard.json "$STYLE" reel.mp4
         working-directory: reel-renderer
 
       - name: Verify Reel format
         id: verify
-        timeout-minutes: 1
+        timeout-minutes: 3
         run: |
           set -Eeuo pipefail
           echo "[verify] Checking Reel dimensions and frame rate..."
@@ -102,6 +119,7 @@ jobs:
         timeout-minutes: 1
         env:
           POST_ID: ${{ inputs.post_id }}
+          STYLE: ${{ inputs.style }}
           REEL_RENDER_SECRET: ${{ secrets.REEL_RENDER_SECRET }}
         run: |
           set -Eeuo pipefail
@@ -124,14 +142,16 @@ jobs:
 
       - name: Report Reel render failure to Render
         if: ${{ failure() }}
+        timeout-minutes: 3
         env:
           POST_ID: ${{ inputs.post_id }}
+          STYLE: ${{ inputs.style }}
           REEL_RENDER_SECRET: ${{ secrets.REEL_RENDER_SECRET }}
           CHECKOUT_OUTCOME: ${{ steps.checkout.outcome }}
           NODE_OUTCOME: ${{ steps.setup_node.outcome }}
           PYTHON_OUTCOME: ${{ steps.setup_python.outcome }}
           INSTALL_OUTCOME: ${{ steps.install_tools.outcome }}
-          STORYBOARD_OUTCOME: ${{ steps.storyboard.outcome }}
+          STYLE_OUTCOME: ${{ steps.storyboard.outcome }}
           RENDER_OUTCOME: ${{ steps.render.outcome }}
           VERIFY_OUTCOME: ${{ steps.verify.outcome }}
           UPLOAD_OUTCOME: ${{ steps.upload.outcome }}
@@ -151,8 +171,8 @@ jobs:
           if [[ "$NODE_OUTCOME" == failure ]]; then FAILURE_STAGE="setting up Node"; fi
           if [[ "$PYTHON_OUTCOME" == failure ]]; then FAILURE_STAGE="setting up Python"; fi
           if [[ "$INSTALL_OUTCOME" == failure ]]; then FAILURE_STAGE="installing rendering dependencies"; fi
-          if [[ "$STORYBOARD_OUTCOME" == failure ]]; then FAILURE_STAGE="decoding or validating the storyboard"; fi
-          if [[ "$RENDER_OUTCOME" == failure ]]; then FAILURE_STAGE="rendering frames or encoding the Reel"; fi
+          if [[ "$STYLE_OUTCOME" == failure ]]; then FAILURE_STAGE="decoding or validating the faceless storyboard"; fi
+          if [[ "$RENDER_OUTCOME" == failure ]]; then FAILURE_STAGE="rendering the ${STYLE} faceless Reel"; fi
           if [[ "$VERIFY_OUTCOME" == failure ]]; then FAILURE_STAGE="verifying the rendered Reel"; fi
           if [[ "$UPLOAD_OUTCOME" == failure ]]; then FAILURE_STAGE="uploading the Reel or sending its approval preview"; fi
           FAILURE_MESSAGE="GitHub Actions failed while ${FAILURE_STAGE}."

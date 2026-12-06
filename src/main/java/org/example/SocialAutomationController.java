@@ -70,6 +70,7 @@ public class SocialAutomationController {
     @PostMapping("/api/admin/social/posts/{id}/retry")
     public ResponseEntity<Void> retry(@PathVariable long id) {
         automation.retry(id);
+        approvals.sendApprovalPreviewIfReady(id);
         return ResponseEntity.noContent().build();
     }
 

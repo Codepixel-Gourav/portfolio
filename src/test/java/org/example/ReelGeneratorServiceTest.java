@@ -25,7 +25,7 @@ class ReelGeneratorServiceTest {
     Path outputDirectory;
 
     @Test
-    void fallbackStoryboardHasEightStructuredStoryBeatsAndCompleteNarration() throws Exception {
+    void fallbackStoryboardBuildsValidatedFacelessScriptAndShotPlanWithoutLeakingTitle() throws Exception {
         ObjectMapper mapper = new ObjectMapper();
         ReelGeneratorService generator = new ReelGeneratorService(mapper,
             new MockEnvironment()
@@ -34,47 +34,43 @@ class ReelGeneratorServiceTest {
 
         JsonNode storyboard = mapper.readTree(generator.generateMotionStoryboard(
             "OAuth token workflows", "Secure integrations", "Keep credentials private", "Use server-side secrets."));
+        JsonNode lines = storyboard.path("script").path("lines");
+        String narration = java.util.stream.StreamSupport.stream(lines.spliterator(), false)
+            .map(line -> line.path("text").asText()).collect(java.util.stream.Collectors.joining(" "));
 
-        assertEquals("OAuth token workflows", storyboard.path("topic").asText());
-        assertEquals(8, storyboard.path("scenes").size());
-        assertEquals("ui_card", storyboard.path("scenes").get(0).path("visualType").asText());
-        assertTrue(storyboard.path("scenes").get(0).path("visualData").path("rows").isArray());
-        assertEquals("cta_card", storyboard.path("scenes").get(7).path("visualType").asText());
-        assertTrue(storyboard.path("scenes").get(0).path("narration").asText().startsWith("Suno,"));
-        assertTrue(List.of("ui_card", "comparison_ui", "flow_diagram", "code_terminal",
-                "metrics_summary", "cta_card").containsAll(
-                java.util.stream.StreamSupport.stream(storyboard.path("scenes").spliterator(), false)
-                    .map(scene -> scene.path("visualType").asText()).toList()));
-        for (JsonNode scene : storyboard.path("scenes")) {
-            int narrationWords = scene.path("narration").asText().trim().split("\\s+").length;
-            int headlineWords = scene.path("headline").asText().trim().split("\\s+").length;
-            int badgeWords = scene.path("badge").asText().trim().split("\\s+").length;
-            assertTrue(narrationWords >= 10 && narrationWords <= 14);
-            assertTrue(headlineWords >= 3 && headlineWords <= 6);
-            assertTrue(badgeWords >= 1 && badgeWords <= 2);
-            assertTrue(scene.path("visualData").isObject());
-            assertTrue(scene.path("pace").isTextual());
+        assertEquals("night-file", storyboard.path("style").asText());
+        assertEquals(10, lines.size());
+        assertEquals(lines.size(), storyboard.path("shots").size());
+        assertEquals(lines.size(), storyboard.path("cues").size());
+        assertEquals("hi-IN-MadhurNeural", storyboard.path("script").path("voice").asText());
+        assertTrue(!narration.toLowerCase().contains("oauth token workflows"));
+        int totalWords = 0;
+        for (int i = 0; i < lines.size(); i++) {
+            JsonNode line = lines.get(i);
+            totalWords += line.path("text").asText().trim().split("\\s+").length;
+            assertTrue(line.path("caps").asText().contains("*"));
+            assertEquals(i, storyboard.path("cues").get(i).path("line").asInt());
+            assertTrue(List.of("hook", "diagram", "contrast", "process", "evidence",
+                "reveal", "takeaway", "close").contains(storyboard.path("shots").get(i).path("kind").asText()));
         }
+        assertTrue(totalWords >= 85 && totalWords <= 115);
     }
 
     @Test
-    void richerTopicContextPreservesAllSuppliedFields() throws Exception {
+    void fallbackStyleMatchesHistoryAndHealthTopics() throws Exception {
         ObjectMapper mapper = new ObjectMapper();
         ReelGeneratorService generator = new ReelGeneratorService(mapper,
             new MockEnvironment()
                 .withProperty("gemini.api-key", "")
                 .withProperty("reel.output-dir", outputDirectory.toString()));
 
-        JsonNode storyboard = mapper.readTree(generator.generateMotionStoryboard(
-            "Desert night sky", "Find the Milky Way", "Dark adaptation matters",
-            "Protect night vision. Use red light. Check the moon phase."));
-        String encodedScenes = storyboard.path("scenes").toString();
+        JsonNode history = mapper.readTree(generator.generateMotionStoryboard(
+            "The Great Fire of London", "A city rebuilt", "History", "A historical event."));
+        JsonNode health = mapper.readTree(generator.generateMotionStoryboard(
+            "What happens to the heart?", "Human biology", "Science", "A health explainer."));
 
-        assertEquals(8, storyboard.path("scenes").size());
-        assertTrue(encodedScenes.contains("Desert night sky"));
-        assertTrue(encodedScenes.contains("Find the Milky Way"));
-        assertTrue(encodedScenes.contains("Dark adaptation"));
-        assertTrue(encodedScenes.contains("Protect night vision."));
+        assertEquals("paper-atlas", history.path("style").asText());
+        assertEquals("deep-dive", health.path("style").asText());
     }
 
     @Test

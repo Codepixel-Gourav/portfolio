@@ -182,7 +182,7 @@ public class InstagramAutomationService {
     public long createDraft(Draft d) {
         String type = "REEL".equalsIgnoreCase(d.mediaType()) ? "REEL" : "IMAGE";
         long postId = insertDraft(d, type);
-        if ("REEL".equals(type) && !githubReelToken.isBlank()) {
+        if ("REEL".equals(type)) {
             dispatchReelRenderer(postId, d);
         }
         return postId;
@@ -202,9 +202,7 @@ public class InstagramAutomationService {
             d.imageSubheading(), d.caption(), d.scheduledAt());
         if (inserted.isEmpty()) return null;
         long postId = inserted.get(0);
-        if (!githubReelToken.isBlank()) {
-            dispatchReelRenderer(postId, d);
-        }
+        dispatchReelRenderer(postId, d);
         return postId;
     }
 
@@ -221,11 +219,13 @@ public class InstagramAutomationService {
                 """, previousPostId) == 0) {
             throw new IllegalArgumentException("This post is no longer awaiting approval.");
         }
-        return insertDraft(d, "REEL");
+        long postId = insertDraft(d, "REEL");
+        dispatchReelRenderer(postId, d);
+        return postId;
     }
 
     public void dispatchReelRendererForDraft(long postId, Draft draft) {
-        if ("REEL".equalsIgnoreCase(draft.mediaType()) && !githubReelToken.isBlank()) {
+        if ("REEL".equalsIgnoreCase(draft.mediaType())) {
             dispatchReelRenderer(postId, draft);
         }
     }
@@ -240,7 +240,11 @@ public class InstagramAutomationService {
 
     private void dispatchReelRenderer(long postId, Draft draft) {
         boolean dispatched = false;
+        String failureReason = "GitHub Actions faceless Reel render could not be dispatched.";
         try {
+            if (githubReelToken.isBlank()) {
+                throw new IllegalStateException("GitHub Reel renderer token is not configured.");
+            }
             String[] repository = githubReelRepository.split("/", -1);
             if (repository.length != 2 || !repository[0].matches("[A-Za-z0-9_.-]+")
                     || !repository[1].matches("[A-Za-z0-9_.-]+")
@@ -249,6 +253,11 @@ public class InstagramAutomationService {
             }
             String storyboard = reelGenerator.generateMotionStoryboard(
                 draft.title(), draft.imageHeading(), draft.imageSubheading(), draft.caption());
+            String style = mapper.readTree(storyboard).path("style").asText("");
+            if (!List.of("night-file", "deep-dive", "paper-atlas", "inside-out", "stick-story", "tall-tale")
+                    .contains(style)) {
+                throw new IllegalStateException("Generated Reel storyboard has an unsupported faceless style.");
+            }
             String storyboardBase64 = Base64.getEncoder()
                 .encodeToString(storyboard.getBytes(StandardCharsets.UTF_8));
             URI dispatchUri = UriComponentsBuilder.fromUriString(
@@ -261,23 +270,23 @@ public class InstagramAutomationService {
             headers.setContentType(MediaType.APPLICATION_JSON);
             Map<String, Object> request = Map.of(
                 "ref", githubReelRef,
-                "inputs", Map.of("post_id", Long.toString(postId), "storyboard_b64", storyboardBase64));
+                "inputs", Map.of(
+                    "post_id", Long.toString(postId),
+                    "style", style,
+                    "storyboard_b64", storyboardBase64));
             rest.postForEntity(dispatchUri, new HttpEntity<>(request, headers), String.class);
             dispatched = true;
             LOG.info("Dispatched GitHub Reel renderer; postId={}, repository={}", postId, githubReelRepository);
         } catch (RestClientResponseException e) {
+            failureReason = "GitHub Reel render dispatch failed with HTTP " + e.getStatusCode().value() + ".";
             LOG.error("GitHub Reel render dispatch failed; postId={}, status={}", postId, e.getStatusCode());
         } catch (Exception e) {
+            failureReason = "GitHub Reel render dispatch failed: " + e.getClass().getSimpleName() + ".";
             LOG.error("GitHub Reel render dispatch failed; postId={}, exceptionType={}",
                 postId, e.getClass().getSimpleName());
         }
         if (!dispatched) {
-            try {
-                ensureReelGenerated(postId);
-            } catch (Exception e) {
-                LOG.error("Local Reel fallback also failed after dispatch error; postId={}, exceptionType={}",
-                    postId, e.getClass().getSimpleName());
-            }
+            markReelRenderFailed(postId, failureReason);
         }
     }
 
@@ -339,12 +348,39 @@ public class InstagramAutomationService {
         }
         if ("REEL".equalsIgnoreCase(mediaType)) {
             Path cachedReel = reelGenerator.getReelFile(id);
-            if (cachedReel != null) {
-                try {
-                    Files.deleteIfExists(cachedReel);
-                } catch (java.io.IOException e) {
-                    throw new IllegalStateException("Unable to invalidate the cached Reel before retrying.", e);
+            if (cachedReel == null) {
+                Draft draft = DataAccessUtils.singleResult(jdbc.query("""
+                    SELECT title,image_heading,image_subheading,caption,COALESCE(media_type,'IMAGE')
+                    FROM instagram_posts WHERE id=? AND status='FAILED'
+                    """, (r,n) -> new Draft(r.getString(1), r.getString(2), r.getString(3),
+                        r.getString(4), null, r.getString(5)), id));
+                if (draft == null || !draft.mediaType().equalsIgnoreCase("REEL")) {
+                    throw new IllegalArgumentException("Failed Reel content is unavailable for retry.");
                 }
+                if (jdbc.update("""
+                    UPDATE instagram_posts
+                    SET status='PENDING_APPROVAL',failure_note=NULL,scheduled_at=CURRENT_TIMESTAMP + INTERVAL '2 minutes',
+                        approval_notified_at=NULL,updated_at=CURRENT_TIMESTAMP
+                    WHERE id=? AND status='FAILED'
+                    """, id) == 0) {
+                    throw new IllegalArgumentException("Only failed posts can be retried.");
+                }
+                dispatchReelRenderer(id, draft);
+                return;
+            }
+            Boolean approvalSent = DataAccessUtils.singleResult(jdbc.query(
+                "SELECT approval_notified_at IS NOT NULL FROM instagram_posts WHERE id=? AND status='FAILED'",
+                (r,n) -> r.getBoolean(1), id));
+            if (Boolean.FALSE.equals(approvalSent)) {
+                if (jdbc.update("""
+                    UPDATE instagram_posts
+                    SET status='PENDING_APPROVAL',failure_note=NULL,scheduled_at=CURRENT_TIMESTAMP + INTERVAL '2 minutes',
+                        approval_notified_at=NULL,updated_at=CURRENT_TIMESTAMP
+                    WHERE id=? AND status='FAILED'
+                    """, id) == 0) {
+                    throw new IllegalArgumentException("Only failed posts can be retried.");
+                }
+                return;
             }
         }
         if (jdbc.update("UPDATE instagram_posts SET status='APPROVED',failure_note=NULL,scheduled_at=CURRENT_TIMESTAMP + INTERVAL '2 minutes',approval_notified_at=COALESCE(approval_notified_at,CURRENT_TIMESTAMP),updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='FAILED'", id) == 0)
@@ -356,13 +392,7 @@ public class InstagramAutomationService {
         if (existing != null && Files.isRegularFile(existing)) {
             return existing;
         }
-        PostDetail detail = DataAccessUtils.singleResult(jdbc.query(
-            "SELECT id,title,image_heading,image_subheading,caption FROM instagram_posts WHERE id=?",
-            (r,n) -> new PostDetail(r.getLong(1),r.getString(2),r.getString(3),r.getString(4),r.getString(5)), postId));
-        if (detail == null) {
-            throw new IllegalArgumentException("Post not found for Reel generation: " + postId);
-        }
-        return reelGenerator.generateReel(detail.id(), detail.title(), detail.heading(), detail.subheading(), detail.caption());
+        throw new IllegalStateException("Faceless Reel rendering has not uploaded a video for post " + postId + ".");
     }
 
     public boolean externalReelRendererConfigured() {
@@ -660,7 +690,6 @@ public class InstagramAutomationService {
     public record Post(long id,String title,String caption,OffsetDateTime scheduledAt,String status,String failureNote,String mediaType) {}
     public record ApprovalPost(long id,String title,String heading,String subheading,String caption,OffsetDateTime scheduledAt,String mediaType) {}
     public record Draft(String title,String imageHeading,String imageSubheading,String caption,OffsetDateTime scheduledAt,String mediaType) {}
-    private record PostDetail(long id,String title,String heading,String subheading,String caption) {}
     private record Idea(String title,String heading,String subheading,String caption) {}
     private record Card(String heading,String subheading) {}
     private record Due(long id,String heading,String subheading,String caption,String mediaType) {}
