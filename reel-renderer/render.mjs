@@ -435,7 +435,7 @@ async function main() {
       "-start_number", "1", "-i", framePattern,
       "-thread_queue_size", "512", "-i", audioPath,
       "-thread_queue_size", "512", "-f", "lavfi", "-i",
-      `sine=frequency=55:sample_rate=44100:duration=${totalDuration}:amplitude=1,volume=-25dB,tremolo=f=0.75:d=0.2`,
+      `sine=f=55:r=44100:d=${totalDuration},volume=-25dB,tremolo=f=0.75:d=0.2`,
       "-filter_complex", "[1:a][2:a]amix=inputs=2:duration=first:dropout_transition=0,alimiter=limit=0.95[aout]",
       "-map", "0:v:0", "-map", "[aout]",
       "-vf", "scale=1080:1920:flags=lanczos",
