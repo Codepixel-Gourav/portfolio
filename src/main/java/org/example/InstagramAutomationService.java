@@ -285,7 +285,8 @@ public class InstagramAutomationService {
             failureReason = "GitHub Reel render dispatch failed with HTTP " + e.getStatusCode().value() + ".";
             LOG.error("GitHub Reel render dispatch failed; postId={}, status={}", postId, e.getStatusCode());
         } catch (Exception e) {
-            failureReason = "GitHub Reel render dispatch failed: " + e.getClass().getSimpleName() + ".";
+            String detail = (e.getMessage() != null && !e.getMessage().isBlank()) ? e.getMessage() : e.getClass().getSimpleName();
+            failureReason = "GitHub Reel render dispatch failed: " + detail;
             LOG.error("GitHub Reel render dispatch failed; postId={}, exceptionType={}",
                 postId, e.getClass().getSimpleName());
         }
