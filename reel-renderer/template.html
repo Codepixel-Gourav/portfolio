@@ -154,7 +154,7 @@
       position: absolute;
       top: 205px;
       right: 72px;
-      bottom: 270px;
+      bottom: 350px;
       left: 72px;
       display: grid;
       place-items: center;
@@ -175,7 +175,7 @@
 
     .scene-content {
       width: 100%;
-      max-width: 936px;
+      max-width: 920px;
       transform: translate3d(0, var(--offset, 0), 0) scale(var(--scale, 1)) scale(var(--fit-scale, 1));
       transform-origin: center;
       opacity: var(--opacity, 1);
@@ -230,24 +230,444 @@
 
     .point-list {
       display: grid;
-      gap: 16px;
+      gap: 18px;
       position: relative;
       z-index: 1;
     }
 
-    .point {
-      min-width: 0;
-      padding: 22px 24px;
+    .visual {
+      padding: 34px;
+      border-radius: 30px;
+    }
+
+    .mock-topbar, .mock-row, .comparison-head, .metric-heading {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 18px;
+    }
+
+    .mock-topbar {
+      position: relative;
+      z-index: 1;
+      margin: -2px 0 30px;
+      color: var(--muted);
+      font-size: 17px;
+      font-weight: 800;
+      letter-spacing: .12em;
+      text-transform: uppercase;
+    }
+
+    .status-pill, .state-label {
+      display: inline-flex;
+      align-items: center;
+      gap: 9px;
+      max-width: 46%;
+      padding: 10px 14px;
+      overflow: hidden;
       border: 1px solid var(--line);
-      border-radius: 20px;
-      background: rgba(0, 0, 0, .13);
+      border-radius: 999px;
+      color: var(--muted);
+      font-size: 15px;
+      font-weight: 800;
+      letter-spacing: .04em;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .status-pill::before, .state-label::before {
+      width: 9px;
+      height: 9px;
+      flex: 0 0 9px;
+      border-radius: 50%;
+      background: currentColor;
+      content: "";
+    }
+
+    [data-state="good"] { color: #61d99c; }
+    [data-state="warning"], [data-state="bad"] { color: #ff9a83; }
+    [data-state="active"] { color: var(--accent); }
+    [data-state="neutral"] { color: var(--muted); }
+
+    .mock-title {
+      position: relative;
+      z-index: 1;
+      margin: 0 0 24px;
       color: var(--ink);
-      font-size: 29px;
+      font-size: 36px;
+      font-weight: 820;
+      line-height: 1.15;
+      letter-spacing: -.025em;
+      overflow-wrap: anywhere;
+    }
+
+    .ui-rows {
+      position: relative;
+      z-index: 1;
+      display: grid;
+      gap: 13px;
+    }
+
+    .mock-row {
+      min-height: 76px;
+      padding: 17px 19px;
+      border: 1px solid var(--line);
+      border-radius: 18px;
+      background: rgba(0, 0, 0, .13);
+      opacity: .42;
+      transform: translateX(18px);
+    }
+
+    .row-label {
+      min-width: 0;
+      color: var(--muted);
+      font-size: 20px;
+      font-weight: 700;
+    }
+
+    .row-value {
+      max-width: 62%;
+      color: var(--ink);
+      font-size: 22px;
+      font-weight: 780;
+      text-align: right;
+      overflow-wrap: anywhere;
+    }
+
+    .comparison-grid {
+      position: relative;
+      z-index: 1;
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 18px;
+    }
+
+    .comparison-panel {
+      min-width: 0;
+      min-height: 245px;
+      padding: 22px;
+      border: 1px solid var(--line);
+      border-radius: 22px;
+      background: rgba(0, 0, 0, .14);
+      opacity: .56;
+      transform: translateY(14px);
+    }
+
+    .comparison-panel[data-side="right"] {
+      border-color: var(--accent);
+      background: var(--accent-soft);
+    }
+
+    .comparison-head {
+      margin-bottom: 20px;
+      color: var(--accent);
+      font-size: 15px;
+      font-weight: 850;
+      letter-spacing: .13em;
+    }
+
+    .comparison-title {
+      min-height: 60px;
+      margin-bottom: 18px;
+      color: var(--ink);
+      font-size: 27px;
+      font-weight: 820;
+      line-height: 1.15;
+      overflow-wrap: anywhere;
+    }
+
+    .comparison-items { display: grid; gap: 11px; }
+    .comparison-item {
+      display: grid;
+      grid-template-columns: 24px 1fr;
+      align-items: start;
+      gap: 10px;
+      color: var(--muted);
+      font-size: 19px;
       font-weight: 680;
+      line-height: 1.22;
+      overflow-wrap: anywhere;
+    }
+    .comparison-item::before { content: "–"; color: var(--accent); font-weight: 900; }
+    .comparison-panel[data-side="right"] .comparison-item::before { content: "✓"; }
+
+    .flow-grid {
+      position: relative;
+      z-index: 1;
+      display: grid;
+      grid-template-columns: repeat(var(--node-count, 3), minmax(0, 1fr));
+      gap: 26px;
+      align-items: stretch;
+    }
+
+    .flow-node {
+      position: relative;
+      min-width: 0;
+      min-height: 190px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 14px;
+      padding: 22px 18px;
+      border: 1px solid var(--line);
+      border-radius: 22px;
+      background: rgba(0, 0, 0, .16);
+      opacity: .48;
+      transform: translateY(16px);
+    }
+
+    .flow-node:not(:last-child)::after {
+      position: absolute;
+      top: 50%;
+      right: -24px;
+      color: var(--accent);
+      font-size: 23px;
+      font-weight: 900;
+      content: "›";
+      transform: translateY(-50%);
+    }
+
+    .flow-index {
+      color: var(--accent);
+      font-size: 14px;
+      font-weight: 850;
+      letter-spacing: .12em;
+    }
+
+    .flow-label {
+      color: var(--ink);
+      font-size: 23px;
+      font-weight: 820;
+      line-height: 1.14;
+      overflow-wrap: anywhere;
+    }
+
+    .flow-detail {
+      color: var(--muted);
+      font-size: 17px;
+      font-weight: 640;
       line-height: 1.25;
       overflow-wrap: anywhere;
-      text-wrap: pretty;
     }
+
+    .visual-code_terminal {
+      padding: 0;
+      border-color: rgba(255,255,255,.16);
+      background: #10141d;
+    }
+
+    .terminal-top {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      min-height: 65px;
+      padding: 0 25px;
+      border-bottom: 1px solid rgba(255,255,255,.1);
+      background: rgba(255,255,255,.035);
+    }
+
+    .terminal-dot { width: 13px; height: 13px; border-radius: 50%; }
+    .terminal-dot.red { background: #ff6b68; }
+    .terminal-dot.yellow { background: #ffca57; }
+    .terminal-dot.green { background: #56d690; }
+    .terminal-name {
+      margin-left: 12px;
+      color: #a4afc2;
+      font-size: 17px;
+      font-weight: 700;
+    }
+
+    .terminal-title {
+      position: relative;
+      z-index: 1;
+      margin: 25px 28px 0;
+      color: #f2f5fc;
+      font-size: 24px;
+      font-weight: 780;
+    }
+
+    .code-lines {
+      position: relative;
+      z-index: 1;
+      display: grid;
+      gap: 17px;
+      padding: 26px 28px 32px;
+    }
+
+    .code-line {
+      display: grid;
+      grid-template-columns: 35px minmax(0, 1fr);
+      gap: 15px;
+      color: #d7e2f2;
+      font: 600 21px/1.35 ui-monospace, SFMono-Regular, Consolas, monospace;
+      overflow-wrap: anywhere;
+    }
+
+    .code-number { color: #657187; text-align: right; user-select: none; }
+    .code-line[data-kind="comment"] .code-text { color: #7fcb9a; }
+    .code-line[data-kind="keyword"] .code-text { color: #c9a5ff; }
+    .code-line[data-kind="string"] .code-text { color: #ffd27b; }
+    .code-line[data-kind="function"] .code-text { color: #77d7ff; }
+
+    .metrics-list {
+      position: relative;
+      z-index: 1;
+      display: grid;
+      gap: 21px;
+    }
+
+    .metric-row { display: grid; gap: 11px; }
+    .metric-heading { color: var(--ink); font-size: 21px; font-weight: 760; }
+    .metric-value { color: var(--accent); text-align: right; }
+    .metric-track {
+      height: 15px;
+      overflow: hidden;
+      border-radius: 20px;
+      background: rgba(255,255,255,.12);
+    }
+
+    .metric-fill {
+      width: 0;
+      height: 100%;
+      border-radius: inherit;
+      background: linear-gradient(90deg, var(--accent), #fff0a8);
+      box-shadow: 0 0 18px var(--accent-soft);
+    }
+
+    .metric-note {
+      position: relative;
+      z-index: 1;
+      margin-top: 21px;
+      color: var(--muted);
+      font-size: 14px;
+      font-weight: 800;
+      letter-spacing: .13em;
+      text-transform: uppercase;
+    }
+
+    .visual-cta_card {
+      min-height: 340px;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      gap: 28px;
+      background:
+        radial-gradient(circle at 85% 12%, rgba(255,255,255,.22), transparent 36%),
+        var(--accent);
+      color: #10131b;
+    }
+
+    .visual-cta_card::after {
+      border-color: rgba(16, 19, 27, .23);
+      box-shadow: 0 0 0 24px rgba(16,19,27,.05), 0 0 0 54px rgba(16,19,27,.035);
+    }
+
+    .cta-eyebrow, .cta-takeaway, .cta-action { position: relative; z-index: 1; }
+    .cta-eyebrow { font-size: 16px; font-weight: 900; letter-spacing: .15em; }
+    .cta-takeaway {
+      max-width: 760px;
+      font-size: 43px;
+      font-weight: 880;
+      line-height: 1.12;
+      letter-spacing: -.035em;
+      overflow-wrap: anywhere;
+    }
+    .cta-action {
+      max-width: 700px;
+      font-size: 23px;
+      font-weight: 680;
+      line-height: 1.28;
+      overflow-wrap: anywhere;
+    }
+
+    body.tone-light {
+      color-scheme: light;
+      --paper: #edf2f8;
+      --ink: #17243a;
+      --muted: #64728a;
+      --surface: rgba(255, 255, 255, .94);
+      --line: rgba(23, 36, 58, .14);
+      --accent: #2867e8;
+      --accent-soft: rgba(40, 103, 232, .12);
+    }
+
+    body.tone-light .visual {
+      box-shadow: 0 32px 80px rgba(28, 48, 80, .14);
+    }
+
+    body.tone-light .mock-row,
+    body.tone-light .comparison-panel,
+    body.tone-light .flow-node {
+      background: rgba(255, 255, 255, .68);
+    }
+
+    body.tone-light .visual-code {
+      --ink: #f2f5fc;
+      --muted: #a4afc2;
+      background: #10141d;
+    }
+
+    body.tone-light .visual-cta_card {
+      --ink: #10131b;
+      --muted: rgba(16, 19, 27, .72);
+    }
+
+    .caption-stage {
+      position: absolute;
+      z-index: 4;
+      right: 105px;
+      bottom: 116px;
+      left: 105px;
+      min-height: 86px;
+      max-height: 120px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 12px 24px;
+      border: 1px solid rgba(255,255,255,.15);
+      border-radius: 22px;
+      background: rgba(8, 11, 17, .78);
+      box-shadow: 0 14px 36px rgba(0,0,0,.24);
+      backdrop-filter: blur(12px);
+    }
+
+    .caption-words {
+      max-width: 850px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: center;
+      gap: 5px 12px;
+      color: #fff;
+      font-size: 39px;
+      font-weight: 850;
+      line-height: 1.16;
+      letter-spacing: -.025em;
+      text-align: center;
+      overflow-wrap: anywhere;
+    }
+
+    .caption-word { max-width: 100%; padding: 1px 5px 3px; border-radius: 8px; overflow-wrap: anywhere; }
+    .caption-word.active { color: #ffe15a; text-shadow: 0 0 16px rgba(255,225,90,.42); }
+
+    body.tone-light .caption-stage {
+      border-color: rgba(255,255,255,.24);
+      background: rgba(12, 20, 33, .84);
+    }
+
+    .footer {
+      position: absolute;
+      right: 72px;
+      bottom: 42px;
+      left: 72px;
+      min-height: 36px;
+      color: var(--muted);
+      font-size: 16px;
+      font-weight: 750;
+      letter-spacing: .13em;
+    }
+
+    .footer-handle { color: var(--accent); }
 
     .layout-hook { min-height: 360px; display: flex; flex-direction: column; justify-content: space-between; }
     .hook-orbit {
@@ -402,16 +822,20 @@
     .caption-stage {
       position: absolute;
       z-index: 4;
-      right: 110px;
-      bottom: 112px;
-      left: 110px;
-      min-height: 80px;
+      right: 105px;
+      bottom: 116px;
+      left: 105px;
+      min-height: 86px;
+      max-height: 120px;
       display: flex;
       align-items: center;
       justify-content: center;
-      padding: 10px 20px;
-      background: transparent;
-      filter: drop-shadow(0 5px 16px rgba(0,0,0,.6));
+      padding: 12px 24px;
+      border: 1px solid rgba(255,255,255,.15);
+      border-radius: 22px;
+      background: rgba(8, 11, 17, .78);
+      box-shadow: 0 14px 36px rgba(0,0,0,.24);
+      backdrop-filter: blur(12px);
     }
 
     .caption-words {
@@ -422,7 +846,7 @@
       justify-content: center;
       gap: 5px 12px;
       color: #fff;
-      font-size: 44px;
+      font-size: 39px;
       font-weight: 850;
       line-height: 1.18;
       letter-spacing: -.025em;
@@ -430,8 +854,8 @@
       overflow-wrap: anywhere;
     }
 
-    .caption-word { max-width: 100%; padding: 1px 5px 3px; border-radius: 8px; overflow-wrap: anywhere; transition: transform .08s ease-out, color .08s ease-out; }
-    .caption-word.active { color: #ffe15a; transform: scale(1.16) translateY(-2px); text-shadow: 0 0 18px rgba(255,225,90,.5); }
+    .caption-word { max-width: 100%; padding: 1px 5px 3px; border-radius: 8px; overflow-wrap: anywhere; }
+    .caption-word.active { color: #ffe15a; text-shadow: 0 0 16px rgba(255,225,90,.42); }
 
     .footer {
       position: absolute;
@@ -445,6 +869,8 @@
       letter-spacing: .13em;
     }
     .footer-handle { color: var(--accent); }
+
+    .flow-node .flow-label { font-size: 23px; }
 
     @media (prefers-reduced-motion: reduce) {
       *, *::before, *::after { animation: none !important; transition: none !important; }
@@ -484,141 +910,121 @@
         return node;
       };
 
-      const svgElement = (tag, className) => {
-        const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
-        if (className) node.setAttribute("class", className);
-        return node;
+      const shortText = (value, fallback = "", maxLength = 42) => {
+        let text = typeof value === "string" ? value
+          : typeof value === "number" ? String(value)
+            : value && typeof value === "object" ? String(value.text ?? value.label ?? fallback) : fallback;
+        text = text.replace(/\s+/gu, " ").trim();
+        return text.length > maxLength ? `${text.slice(0, maxLength - 1).trimEnd()}…` : text;
       };
 
-      const detailText = (value, fallback = "") => {
-        if (typeof value === "string") return value;
-        if (value && typeof value === "object") return String(value.text ?? value.label ?? fallback);
-        return fallback;
-      };
+      const stateName = (value) => ["good", "warning", "bad", "active", "neutral"].includes(value)
+        ? value : "neutral";
 
       const visualFor = (scene) => {
         const data = scene.visualData || {};
-        const visual = element("div", `visual visual-${scene.visualType.replaceAll("_", "-")}`);
-        if (scene.visualType === "flow_diagram") {
-          const nodes = Array.isArray(data.nodes) && data.nodes.length
-            ? data.nodes.slice(0, 3) : [{ label: "Input" }, { label: "Process" }, { label: "Outcome" }];
-          if (nodes.length === 1) nodes.push({ label: "Outcome" });
-          const svg = svgElement("svg", "flow-svg");
-          svg.setAttribute("viewBox", "0 0 840 300");
-          const centers = nodes.map((_, index) => 140 + index * (560 / Math.max(1, nodes.length - 1)));
-          centers.slice(0, -1).forEach((center, index) => {
-            const line = svgElement("line", "flow-link");
-            line.setAttribute("x1", String(center + 100));
-            line.setAttribute("x2", String(centers[index + 1] - 100));
-            line.setAttribute("y1", "150");
-            line.setAttribute("y2", "150");
-            svg.append(line);
+        const visual = element("div", `visual visual-${scene.visualType}`);
+        if (scene.visualType === "ui_card") {
+          const top = element("div", "mock-topbar");
+          top.append(element("span", "", shortText(data.app, "SYSTEM / LIVE", 28)));
+          const status = element("span", "status-pill", shortText(data.status, "In progress", 24));
+          status.dataset.state = stateName(data.statusState || "active");
+          top.append(status);
+          visual.append(top);
+          visual.append(element("h2", "mock-title", shortText(data.title, scene.headline, 44)));
+          const rows = element("div", "ui-rows");
+          (Array.isArray(data.rows) ? data.rows.slice(0, 4) : []).forEach((item, index) => {
+            const row = element("div", "mock-row motion-item");
+            row.dataset.index = String(index);
+            row.append(element("span", "row-label", shortText(item.label, `Step ${index + 1}`, 22)));
+            const value = element("strong", "row-value", shortText(item.value, "In progress", 34));
+            value.dataset.state = stateName(item.state);
+            row.append(value);
+            rows.append(row);
           });
-          nodes.forEach((node, index) => {
-            const x = centers[index];
-            const box = svgElement("rect", "flow-node");
-            box.setAttribute("x", String(x - 100));
-            box.setAttribute("y", "92");
-            box.setAttribute("width", "200");
-            box.setAttribute("height", "116");
-            box.setAttribute("rx", "24");
-            svg.append(box);
-            const label = svgElement("text", "flow-label");
-            label.setAttribute("x", String(x));
-            label.setAttribute("y", "157");
-            label.textContent = detailText(node, `Step ${index + 1}`);
-            svg.append(label);
-          });
-          const pulse = svgElement("circle", "flow-pulse");
-          pulse.setAttribute("r", "9");
-          pulse.setAttribute("cy", "150");
-          pulse.dataset.edgeCount = String(Math.max(1, nodes.length - 1));
-          pulse.dataset.centers = centers.join(",");
-          svg.append(pulse);
-          visual.append(svg);
+          visual.append(rows);
           return visual;
         }
-        if (scene.visualType === "code_card") {
+        if (scene.visualType === "comparison_ui") {
+          const grid = element("div", "comparison-grid");
+          [["left", "left"], ["right", "right"]].forEach(([key, side]) => {
+            const panelData = data[key] || {};
+            const panel = element("div", "comparison-panel motion-item");
+            panel.dataset.side = side;
+            panel.dataset.index = String(side === "left" ? 0 : 1);
+            const head = element("div", "comparison-head");
+            head.append(element("span", "", shortText(panelData.label, side.toUpperCase(), 18)));
+            head.append(element("span", "state-label", side === "right" ? "Improved" : "Current"));
+            const title = element("div", "comparison-title", shortText(panelData.title, scene.headline, 34));
+            const items = element("div", "comparison-items");
+            (Array.isArray(panelData.items) ? panelData.items.slice(0, 3) : []).forEach((item) => {
+              items.append(element("div", "comparison-item", shortText(item.text ?? item, "", 42)));
+            });
+            panel.append(head, title, items);
+            grid.append(panel);
+          });
+          visual.append(grid);
+          return visual;
+        }
+        if (scene.visualType === "flow_diagram") {
+          const nodes = Array.isArray(data.nodes) ? data.nodes.slice(0, 4) : [];
+          const flow = element("div", "flow-grid");
+          flow.style.setProperty("--node-count", String(Math.max(2, nodes.length)));
+          nodes.forEach((node, index) => {
+            const card = element("div", "flow-node motion-item");
+            card.dataset.index = String(index);
+            card.append(element("span", "flow-index", `STEP ${String(index + 1).padStart(2, "0")}`));
+            card.append(element("strong", "flow-label", shortText(node.label, `Step ${index + 1}`, 24)));
+            card.append(element("span", "flow-detail", shortText(node.detail, "", 36)));
+            flow.append(card);
+          });
+          visual.append(flow);
+          return visual;
+        }
+        if (scene.visualType === "code_terminal") {
           const top = element("div", "terminal-top");
           ["red", "yellow", "green"].forEach((tone) => top.append(element("i", `terminal-dot ${tone}`)));
-          top.append(element("span", "terminal-name", data.language || "code"));
+          top.append(element("span", "terminal-name", shortText(data.language, "terminal", 22)));
           visual.append(top);
+          visual.append(element("div", "terminal-title", shortText(data.title, scene.headline, 44)));
           const lines = element("div", "code-lines");
-          const code = Array.isArray(data.codeLines) ? data.codeLines.slice(0, 6) : [];
-          (code.length ? code : ["// A clear idea", "const focus = true;", "return focus;"]).forEach((line, index) => {
-            const row = element("div", "code-line");
+          (Array.isArray(data.codeLines) ? data.codeLines.slice(0, 5) : []).forEach((line, index) => {
+            const row = element("div", "code-line motion-item");
+            row.dataset.index = String(index);
             const value = typeof line === "string" ? { text: line, kind: "plain" } : line;
             row.dataset.kind = String(value.kind || "plain");
             row.append(element("span", "code-number", String(index + 1).padStart(2, "0")));
-            row.append(element("span", "code-text", detailText(value)));
+            row.append(element("span", "code-text", shortText(value.text, "", 58)));
             lines.append(row);
           });
           visual.append(lines);
           return visual;
         }
-        if (scene.visualType === "metric_bar") {
-          const metrics = svgElement("svg", "flow-svg metric-svg");
-          metrics.setAttribute("viewBox", "0 0 840 270");
-          const rows = Array.isArray(data.metrics) && data.metrics.length
-            ? data.metrics.slice(0, 3) : [{ label: "Focus", value: 72 }, { label: "Clarity", value: 88 }];
-          rows.forEach((metric, index) => {
-            const y = 40 + index * 82;
-            const label = svgElement("text", "flow-label");
-            label.setAttribute("x", "0");
-            label.setAttribute("y", String(y));
-            label.setAttribute("text-anchor", "start");
-            label.textContent = detailText(metric.label, "Signal");
-            metrics.append(label);
-            const track = svgElement("rect", "metric-track-svg");
-            track.setAttribute("x", "0");
-            track.setAttribute("y", String(y + 17));
-            track.setAttribute("width", "790");
-            track.setAttribute("height", "22");
-            track.setAttribute("rx", "11");
-            metrics.append(track);
-            const fill = svgElement("rect", "metric-fill");
-            fill.setAttribute("x", "0");
-            fill.setAttribute("y", String(y + 17));
-            fill.setAttribute("height", "22");
-            fill.setAttribute("rx", "11");
-            fill.dataset.value = String(Math.max(0, Math.min(100, Number(metric.value) || 0)) * 7.9);
-            metrics.append(fill);
-            const value = svgElement("text", "metric-value-svg");
-            value.setAttribute("x", "825");
-            value.setAttribute("y", String(y + 35));
-            value.textContent = `${Math.max(0, Math.min(100, Number(metric.value) || 0))}%`;
-            metrics.append(value);
+        if (scene.visualType === "metrics_summary") {
+          const metrics = element("div", "metrics-list");
+          (Array.isArray(data.metrics) ? data.metrics.slice(0, 4) : []).forEach((metric, index) => {
+            const row = element("div", "metric-row motion-item");
+            row.dataset.index = String(index);
+            const heading = element("div", "metric-heading");
+            heading.append(element("span", "", shortText(metric.label, "Signal", 24)));
+            const value = element("span", "metric-value", shortText(metric.value, "Check", 22));
+            value.dataset.state = stateName(metric.state);
+            heading.append(value);
+            const track = element("div", "metric-track");
+            const fill = element("div", "metric-fill");
+            const requested = Number(metric.progress);
+            fill.dataset.value = String(Math.max(0.12, Math.min(1, Number.isFinite(requested) ? requested : 0.65)));
+            track.append(fill);
+            row.append(heading, track);
+            metrics.append(row);
           });
           visual.append(metrics);
-          if (data.illustrative) visual.append(element("div", "metric-note", "Illustrative visual"));
+          if (data.illustrative) visual.append(element("div", "metric-note", "Qualitative checks · illustrative"));
           return visual;
         }
-        if (scene.visualType === "before_after") {
-          [["before", "before"], ["after", "after"]].forEach(([key, kind]) => {
-            const value = data[key] || {};
-            const card = element("div", `change-card ${kind}`);
-            card.append(element("span", "change-label", detailText(value.label, kind.toUpperCase())));
-            card.append(element("div", "change-text", detailText(value, scene.headline)));
-            visual.append(card);
-          });
-          return visual;
-        }
-        if (scene.visualType === "checklist") {
-          const items = Array.isArray(data.items) ? data.items.slice(0, 4) : [];
-          items.forEach((item, index) => {
-            const row = element("div", "check-row");
-            row.dataset.index = String(index);
-            row.dataset.done = String(Boolean(item.done));
-            row.append(element("span", "check-mark", item.done ? "✓" : "•"));
-            row.append(element("span", "", detailText(item)));
-            visual.append(row);
-          });
-          return visual;
-        }
-        visual.append(element("div", "takeaway-orbit"));
-        visual.append(element("div", "takeaway-copy", detailText(data.takeaway, scene.headline)));
-        const support = Array.isArray(data.supportingItems) ? data.supportingItems : [];
-        if (support.length) visual.append(element("div", "takeaway-support", support.join("  ·  ")));
+        visual.append(element("div", "cta-eyebrow", shortText(data.handle, "SYSTEMCRAFT / YOUR TURN", 32)));
+        visual.append(element("div", "cta-takeaway", shortText(data.takeaway, scene.headline, 72)));
+        visual.append(element("div", "cta-action", shortText(data.action, "Try it, then share what you learned.", 64)));
         return visual;
       };
 
@@ -629,14 +1035,14 @@
         layoutLabel.textContent = scene.visualType.replaceAll("_", " ").toUpperCase();
         sceneHost.replaceChildren();
         const content = element("section", "scene-content");
-        content.append(element("div", "scene-kicker", scene.badge));
-        content.append(element("h1", "", scene.headline));
+        content.append(element("div", "scene-kicker", shortText(scene.badge, "SCENE", 24)));
+        content.append(element("h1", "", shortText(scene.headline, "A clearer way forward", 72)));
         content.append(visualFor(scene));
         sceneHost.append(content);
 
-        const maxHeight = Math.max(100, sceneHost.clientHeight - 80);
+        const maxHeight = Math.max(100, sceneHost.clientHeight - 70);
         const fit = Math.min(1, maxHeight / content.scrollHeight, (sceneHost.clientWidth - 24) / content.scrollWidth);
-        content.style.setProperty("--fit-scale", String(Math.max(.58, fit)));
+        content.style.setProperty("--fit-scale", String(Math.max(.5, fit)));
         activeWord = -1;
       };
 
@@ -665,26 +1071,21 @@
       };
 
       const updateVisualMotion = (progress) => {
-        const pulse = sceneHost.querySelector(".flow-pulse");
-        if (pulse) {
-          const edgeCount = Number(pulse.dataset.edgeCount) || 1;
-          const travel = (progress * edgeCount * 1.8) % edgeCount;
-          const edge = Math.min(edgeCount - 1, Math.floor(travel));
-          const fraction = travel - edge;
-          const centers = pulse.dataset.centers.split(",").map(Number);
-          const startX = centers[edge] + 100;
-          const endX = centers[edge + 1] - 100;
-          pulse.setAttribute("cx", String(startX + (endX - startX) * fraction));
-        }
+        const items = [...sceneHost.querySelectorAll(".motion-item")];
+        const eased = progress * progress * (3 - 2 * progress);
+        items.forEach((item, index) => {
+          const reveal = Math.max(0, Math.min(1, eased * (items.length + 1) - index));
+          item.style.opacity = String(.42 + reveal * .58);
+          item.style.transform = `translateY(${(1 - reveal) * 16}px)`;
+        });
         sceneHost.querySelectorAll(".metric-fill").forEach((bar) => {
-          bar.setAttribute("width", String(Number(bar.dataset.value) * Math.min(1, progress * 2.2)));
+          const row = bar.closest(".motion-item");
+          const rowIndex = Number(row?.dataset.index) || 0;
+          const reveal = Math.max(0, Math.min(1, eased * (items.length + 1) - rowIndex));
+          bar.style.width = `${Number(bar.dataset.value) * reveal * 100}%`;
         });
-        sceneHost.querySelectorAll(".check-row").forEach((row) => {
-          const index = Number(row.dataset.index);
-          const visible = Math.max(0, Math.min(1, progress * 4 - index * .72));
-          row.style.opacity = String(.42 + visible * .58);
-          row.style.transform = `translateX(${(1 - visible) * 24}px)`;
-        });
+        const takeaway = sceneHost.querySelector(".cta-takeaway");
+        if (takeaway) takeaway.style.transform = `translateY(${(1 - eased) * 18}px)`;
       };
 
       window.__STORYBOARD__ = null;

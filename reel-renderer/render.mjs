@@ -10,11 +10,12 @@ const outputPath = path.join(rendererDir, "reel.mp4");
 const frameRate = 24;
 const captureFrameRate = 12;
 const allowedVisualTypes = new Set([
-  "flow_diagram", "code_card", "metric_bar", "before_after", "checklist", "big_takeaway",
+  "ui_card", "comparison_ui", "flow_diagram", "code_terminal", "metrics_summary", "cta_card",
 ]);
-const allowedTones = new Set(["warm", "cool", "dark", "bright"]);
+const allowedTones = new Set(["warm", "cool", "dark", "bright", "light"]);
 const allowedPaces = new Set(["quick", "steady", "linger"]);
-const paceRates = { quick: "+0%", steady: "+0%", linger: "-2%" };
+const paceRates = { quick: "+3%", steady: "+0%", linger: "-3%" };
+const pacePausesMs = { quick: 160, steady: 240, linger: 360 };
 const hindiCreatorWords = new Set([
   "aap", "aapka", "aapke", "aapki", "ab", "agar", "apne", "bahut", "bas", "batao",
   "bhi", "chahiye", "dekho", "hai", "hain", "hoga", "hogi", "hota", "hoti", "isliye",
@@ -111,19 +112,38 @@ function wordCount(text) {
 }
 
 function validateStoryboard(value) {
-  if (!value || !Array.isArray(value.scenes) || value.scenes.length < 3 || value.scenes.length > 8) {
-    throw new Error("storyboard.json must contain three to eight scenes.");
+  if (!value || !Array.isArray(value.scenes) || value.scenes.length < 7 || value.scenes.length > 9) {
+    throw new Error("storyboard.json must contain seven to nine scenes.");
   }
+  if (value.scenes.at(-1)?.visualType !== "cta_card") {
+    throw new Error("The final storyboard scene must be a CTA card.");
+  }
+  if (value.scenes[0]?.visualType !== "ui_card") {
+    throw new Error("The opening storyboard scene must establish the hook in a UI card.");
+  }
+  const isObject = (item) => item !== null && typeof item === "object" && !Array.isArray(item);
+  const hasText = (item, key) => typeof item?.[key] === "string" && item[key].trim().length > 0;
+  const hasObjectRows = (rows, keys) => Array.isArray(rows) && rows.length > 0
+    && rows.every((row) => isObject(row) && keys.every((key) => hasText(row, key)));
   value.scenes.forEach((scene, index) => {
     const data = scene.visualData;
-    const hasVisualData = data && typeof data === "object" && !Array.isArray(data)
-      && (scene.visualType === "flow_diagram" ? Array.isArray(data.nodes) && data.nodes.length > 0
-        : scene.visualType === "code_card" ? Array.isArray(data.codeLines) && data.codeLines.length > 0
-          : scene.visualType === "metric_bar" ? Array.isArray(data.metrics) && data.metrics.length > 0
-            : scene.visualType === "before_after" ? Boolean(data.before && data.after)
-              : scene.visualType === "checklist" ? Array.isArray(data.items) && data.items.length > 0
-                : scene.visualType === "big_takeaway" ? Boolean(data.takeaway) : false);
+    const hasPanel = (panel) => isObject(panel) && hasText(panel, "label") && hasText(panel, "title")
+      && hasObjectRows(panel.items, ["text"]);
+    const hasVisualData = isObject(data) && (
+      scene.visualType === "ui_card" ? hasText(data, "title") && hasObjectRows(data.rows, ["label", "value"])
+        : scene.visualType === "comparison_ui" ? hasPanel(data.left) && hasPanel(data.right)
+          : scene.visualType === "flow_diagram" ? hasObjectRows(data.nodes, ["label"])
+            && data.nodes.length >= 2 && data.nodes.length <= 4
+            : scene.visualType === "code_terminal" ? Array.isArray(data.codeLines) && data.codeLines.length > 0
+              && data.codeLines.every((line) => typeof line === "string" ? line.trim().length > 0
+                : isObject(line) && hasText(line, "text"))
+              : scene.visualType === "metrics_summary" ? Array.isArray(data.metrics) && data.metrics.length > 0
+                && data.metrics.every((metric) => isObject(metric) && hasText(metric, "label")
+                  && ((typeof metric.value === "string" && metric.value.trim().length > 0)
+                    || Number.isFinite(metric.value)))
+                : scene.visualType === "cta_card" ? hasText(data, "takeaway") && hasText(data, "action") : false);
     if (!allowedVisualTypes.has(scene.visualType) || !hasVisualData
+        || (index > 0 && scene.visualType === value.scenes[index - 1].visualType)
         || !allowedTones.has(scene.tone) || !allowedPaces.has(scene.pace)
         || wordCount(scene.badge || "") < 1 || wordCount(scene.badge || "") > 2
         || wordCount(scene.headline || "") < 3 || wordCount(scene.headline || "") > 6
@@ -203,7 +223,7 @@ async function synthesizeWithEdgeTts(scene, audioPath, boundaryPath) {
     "import edge_tts",
     "async def main():",
     "    text, voice, rate, audio_path, boundary_path = sys.argv[1:6]",
-    "    communicator = edge_tts.Communicate(text, voice, rate=rate, pitch='+2Hz')",
+    "    communicator = edge_tts.Communicate(text, voice, rate=rate, pitch='+0Hz')",
     "    boundaries = []",
     "    with open(audio_path, 'wb') as audio:",
     "        async for part in communicator.stream():",
@@ -286,9 +306,10 @@ async function generateNarration(scene, index, workDir) {
   ]));
   const speechDurationMs = (await probeDuration(wavPath)) * 1000;
   const paddedPath = `${prefix}-padded.wav`;
+  const pauseSeconds = (pacePausesMs[scene.pace] || pacePausesMs.steady) / 1000;
   await runStage("ffmpeg narration padding", () => run("ffmpeg", [
     "-hide_banner", "-loglevel", "error", "-y", "-i", wavPath,
-    "-af", "apad=pad_dur=0.22",
+    "-af", `apad=pad_dur=${pauseSeconds.toFixed(2)}`,
     "-ar", "44100", "-ac", "2", "-c:a", "pcm_s16le", paddedPath,
   ]));
   wavPath = paddedPath;
@@ -296,6 +317,8 @@ async function generateNarration(scene, index, workDir) {
   const durationMs = duration * 1000;
   const timings = edgeWordTimings(boundaries, edgeSourceDuration, speechDurationMs)
     || approximateWordTimings(scene.narration, speechDurationMs);
+  console.log(`[audio timing] Scene ${index + 1}: ${speechDurationMs.toFixed(0)}ms speech + `
+    + `${pauseSeconds * 1000}ms pause = ${durationMs.toFixed(0)}ms total.`);
   return { wavPath, duration, durationMs, wordTimings: timings };
 }
 
@@ -350,6 +373,7 @@ async function main() {
     }
     const sceneDurationMs = storyboard.scenes.reduce((sum, scene) => sum + scene.durationMs, 0);
     storyboard.scenes.at(-1).durationMs += totalDuration * 1000 - sceneDurationMs;
+    console.log(`[audio timing] ${storyboard.scenes.length} scenes; combined voiceover ${totalDuration.toFixed(2)}s.`);
     await writeFile(storyboardPath, `${JSON.stringify(storyboard, null, 2)}\n`);
 
     browser = await runStage("Playwright Chromium launch", async () => {
@@ -436,7 +460,7 @@ async function main() {
       "-thread_queue_size", "512", "-i", audioPath,
       "-thread_queue_size", "512", "-f", "lavfi", "-i",
       `sine=f=55:r=44100:d=${totalDuration},volume=-25dB,tremolo=f=0.75:d=0.2`,
-      "-filter_complex", "[1:a][2:a]amix=inputs=2:duration=first:dropout_transition=0,alimiter=limit=0.95[aout]",
+      "-filter_complex", "[1:a][2:a]amix=inputs=2:duration=first:dropout_transition=0:weights='1 0.15',alimiter=limit=0.95[aout]",
       "-map", "0:v:0", "-map", "[aout]",
       "-vf", "scale=1080:1920:flags=lanczos",
       "-r", String(frameRate), "-c:v", "libx264", "-profile:v", "main",

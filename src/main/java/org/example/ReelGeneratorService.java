@@ -55,8 +55,8 @@ public class ReelGeneratorService {
     private static final int HEIGHT = 1920;
     private static final long MAX_REEL_UPLOAD_BYTES = 100L * 1024L * 1024L;
     private static final Set<String> STORY_VISUAL_TYPES =
-        Set.of("flow_diagram", "code_card", "metric_bar", "before_after", "checklist", "big_takeaway");
-    private static final Set<String> STORY_TONES = Set.of("warm", "cool", "dark", "bright");
+        Set.of("ui_card", "comparison_ui", "flow_diagram", "code_terminal", "metrics_summary", "cta_card");
+    private static final Set<String> STORY_TONES = Set.of("warm", "cool", "dark", "bright", "light");
     private static final Set<String> STORY_PACES = Set.of("quick", "steady", "linger");
 
     private final ObjectMapper mapper;
@@ -266,11 +266,17 @@ public class ReelGeneratorService {
         lenientMapper.configure(JsonReadFeature.ALLOW_JAVA_COMMENTS.mappedFeature(), true);
         JsonNode storyboardNode = lenientMapper.readTree(json);
         JsonNode scenesNode = storyboardNode == null ? null : storyboardNode.path("scenes");
-        if (scenesNode == null || !scenesNode.isArray() || scenesNode.size() < 3) {
-            throw new IllegalArgumentException("Gemini storyboard must contain at least three scenes.");
+        if (scenesNode == null || !scenesNode.isArray() || scenesNode.size() < 7) {
+            throw new IllegalArgumentException("Gemini storyboard must contain seven to nine scenes.");
         }
 
         List<JsonNode> selectedScenes = selectStoryboardScenes(scenesNode);
+        if (selectedScenes.size() < 7 || selectedScenes.size() > 9
+                || !"ui_card".equals(selectedScenes.get(0).path("visualType").asText(""))
+                || !"cta_card".equals(selectedScenes.get(selectedScenes.size() - 1)
+                    .path("visualType").asText(""))) {
+            throw new IllegalArgumentException("Gemini storyboard must open with a UI hook and end with a CTA.");
+        }
         List<MotionScene> scenes = new ArrayList<>();
         String previousVisualType = "";
         for (JsonNode scene : selectedScenes) {
@@ -306,38 +312,73 @@ public class ReelGeneratorService {
 
     private List<JsonNode> selectStoryboardScenes(JsonNode scenesNode) {
         List<JsonNode> selected = new ArrayList<>();
-        for (int index = 0; index < Math.min(8, scenesNode.size()); index++) {
+        for (int index = 0; index < Math.min(9, scenesNode.size()); index++) {
             selected.add(scenesNode.get(index));
         }
         JsonNode finalScene = scenesNode.get(scenesNode.size() - 1);
-        if (scenesNode.size() > 8 && isStrongClosingScene(finalScene)) {
-            selected.set(7, finalScene);
+        if (scenesNode.size() > 9 && isStrongClosingScene(finalScene)) {
+            selected.set(8, finalScene);
         }
         return selected;
     }
 
     private boolean isStrongClosingScene(JsonNode scene) {
-        String visualType = scene.path("visualType").asText("");
-        String closingText = (scene.path("badge").asText("") + " "
-            + scene.path("headline").asText("")).toLowerCase(Locale.ROOT);
-        return "big_takeaway".equals(visualType)
-            || closingText.matches("(?s).*\\b(cta|takeaway|your turn|next step)\\b.*");
+        return "cta_card".equals(scene.path("visualType").asText(""));
     }
 
     private boolean hasVisualData(String visualType, JsonNode data) {
         if (data == null || !data.isObject()) return false;
         return switch (visualType) {
-            case "flow_diagram" -> data.path("nodes").isArray() && !data.path("nodes").isEmpty();
-            case "code_card" -> data.path("codeLines").isArray() && !data.path("codeLines").isEmpty();
-            case "metric_bar" -> data.path("metrics").isArray() && !data.path("metrics").isEmpty();
-            case "before_after" -> data.path("before").isObject() && data.path("after").isObject();
-            case "checklist" -> data.path("items").isArray() && !data.path("items").isEmpty();
-            case "big_takeaway" -> data.path("takeaway").isTextual()
-                && !data.path("takeaway").asText().isBlank();
+            case "ui_card" -> hasText(data, "title") && hasObjectArray(data.path("rows"), "label", "value");
+            case "comparison_ui" -> hasComparisonPanel(data.path("left"))
+                && hasComparisonPanel(data.path("right"));
+            case "flow_diagram" -> hasObjectArray(data.path("nodes"), "label")
+                && data.path("nodes").size() >= 2 && data.path("nodes").size() <= 4;
+            case "code_terminal" -> hasCodeLines(data.path("codeLines"));
+            case "metrics_summary" -> hasMetricRows(data.path("metrics"));
+            case "cta_card" -> hasText(data, "takeaway") && hasText(data, "action");
             default -> false;
         };
     }
 
+    private boolean hasText(JsonNode node, String field) {
+        return node.path(field).isTextual() && !node.path(field).asText().isBlank();
+    }
+
+    private boolean hasObjectArray(JsonNode values, String... requiredFields) {
+        if (!values.isArray() || values.isEmpty()) return false;
+        for (JsonNode value : values) {
+            if (!value.isObject()) return false;
+            for (String field : requiredFields) {
+                if (!hasText(value, field)) return false;
+            }
+        }
+        return true;
+    }
+
+    private boolean hasComparisonPanel(JsonNode panel) {
+        return panel.isObject() && hasText(panel, "label") && hasText(panel, "title")
+            && hasObjectArray(panel.path("items"), "text");
+    }
+
+    private boolean hasCodeLines(JsonNode lines) {
+        if (!lines.isArray() || lines.isEmpty()) return false;
+        for (JsonNode line : lines) {
+            if (line.isTextual() && !line.asText().isBlank()) continue;
+            if (!line.isObject() || !hasText(line, "text")) return false;
+        }
+        return true;
+    }
+
+    private boolean hasMetricRows(JsonNode metrics) {
+        if (!metrics.isArray() || metrics.isEmpty()) return false;
+        for (JsonNode metric : metrics) {
+            if (!metric.isObject() || !hasText(metric, "label")) return false;
+            JsonNode value = metric.path("value");
+            if (!(value.isTextual() && !value.asText().isBlank()) && !value.isNumber()) return false;
+        }
+        return true;
+    }
     private String extractJsonObject(String responseText) {
         String unfenced = responseText.replaceAll("(?s)```(?:json)?\\s*", "")
             .replace("```", "").trim();
@@ -364,82 +405,102 @@ public class ReelGeneratorService {
     private MotionStoryboard fallbackStoryboard(String title, String heading, String subheading, String caption) {
         String topic = firstNonBlank(cleanSourceText(title), cleanSourceText(heading),
             cleanSourceText(subheading), cleanSourceText(caption), "A useful new idea");
-        String fullTitle = firstNonBlank(cleanSourceText(title), "Your idea");
-        String fullHeading = firstNonBlank(cleanSourceText(heading), fullTitle);
-        String fullSubheading = firstNonBlank(cleanSourceText(subheading), fullHeading);
-        String fullCaption = firstNonBlank(cleanSourceText(caption), fullSubheading);
-        List<String> details = List.of(fullCaption);
-        Map<String, Object> flowData = Map.of(
-            "nodes", List.of(
-                Map.of("id", "input", "label", fullTitle),
-                Map.of("id", "focus", "label", fullHeading),
-                Map.of("id", "result", "label", fullSubheading)),
-            "edges", List.of(Map.of("from", "input", "to", "focus"),
-                Map.of("from", "focus", "to", "result")));
+        String fullTitle = displayText(firstNonBlank(cleanSourceText(title), "Your idea"), 56);
+        String fullHeading = displayText(firstNonBlank(cleanSourceText(heading), fullTitle), 56);
+        String fullSubheading = displayText(firstNonBlank(cleanSourceText(subheading), fullHeading), 56);
+        String fullCaption = displayText(firstSentence(firstNonBlank(cleanSourceText(caption), fullSubheading)), 64);
+        String topicPhrase = leadingWords(fullTitle, 2);
         List<MotionScene> scenes = new ArrayList<>();
-        scenes.add(fallbackScene("flow_diagram", "OVERVIEW", "bright", "Make The Flow Clear",
-            flowData, "Suno, aaj ek useful idea ko simple tareeke se samajhte hain."));
-        scenes.add(fallbackScene("code_card", "CODE", "cool", "Code With A Purpose",
-            Map.of("language", "Concept", "codeLines", List.of(
-                Map.of("text", "// " + fullTitle, "kind", "comment"),
-                Map.of("text", "const focus = \"" + fullHeading + "\";", "kind", "keyword"),
-                Map.of("text", "return focus;", "kind", "function"))),
-            "Pehle, zaroori cheezon ko connect karo, tab poora flow aasaani se dikhega."));
-        scenes.add(fallbackScene("metric_bar", "SIGNAL", "dark", "Progress Starts With Focus",
-            Map.of("illustrative", true, "metrics", List.of(
-                Map.of("label", "Focus", "value", 72),
-                Map.of("label", "Clarity", "value", 88))),
-            "Progress ko clearly dekho, chhote improvements milkar bada farq laate hain."));
-        scenes.add(fallbackScene("before_after", "COMPARE", "warm", "Before Meets Better",
-            Map.of("before", Map.of("label", "Before", "text", fullCaption),
-                "after", Map.of("label", "After", "text", fullSubheading)),
-            "Pehle aur baad ka farq dekho, clarity se behtar choices nikalti hain."));
-        scenes.add(fallbackScene("checklist", "CHECKLIST", "cool", "Small Checks, Strong Results",
-            Map.of("items", List.of(
-                Map.of("label", fullHeading, "done", true),
-                Map.of("label", fullSubheading, "done", true),
-                Map.of("label", details.get(0), "done", false))),
-            "Ek-ek check complete karo, phir result ko calmly verify kar lena."));
-        scenes.add(fallbackScene("flow_diagram", "SYSTEM", "bright", "Connect Every Moving Part",
+        scenes.add(fallbackScene("ui_card", "THE GAP", "warm", "The Tiny Gap Breaks Flow",
+            Map.of("app", "WORKFLOW / 01", "title", "A detail slips between steps",
+                "status", "Needs clarity", "rows", List.of(
+                    Map.of("label", "Topic", "value", fullTitle, "state", "neutral"),
+                    Map.of("label", "Goal", "value", fullSubheading, "state", "warning"))),
+            "Suno, " + topicPhrase + " mein ek chhota gap poore result ko quietly badal sakta hai.", "quick"));
+        scenes.add(fallbackScene("flow_diagram", "SCENARIO", "cool", "Trace One Real Request",
             Map.of("nodes", List.of(
-                Map.of("id", "context", "label", fullHeading),
-                Map.of("id", "action", "label", fullCaption),
-                Map.of("id", "outcome", "label", fullSubheading)),
-            "edges", List.of(Map.of("from", "context", "to", "action"),
-                    Map.of("from", "action", "to", "outcome"))),
-            "Is chhoti si baat ko yaad rakho, consistency se results improve hote hain."));
-        scenes.add(fallbackScene("big_takeaway", "TAKEAWAY", "warm", "Clarity Changes Everything",
-            Map.of("takeaway", fullSubheading, "supportingItems", List.of(fullTitle, details.get(0))),
-            "Aap ise apne kaam mein try karo, phir apna experience zaroor share karna."));
+                Map.of("label", "Input", "detail", fullTitle),
+                Map.of("label", "Handoff", "detail", fullHeading),
+                Map.of("label", "Outcome", "detail", fullSubheading))),
+            "Is " + topicPhrase + " ko UI se follow karo, har handoff par context verify karo.", "steady"));
+        scenes.add(fallbackScene("comparison_ui", "COMPARE", "light", "Old Path Versus Better",
+            Map.of("illustrative", true,
+                "left", Map.of("label", "BEFORE", "title", "Scattered context",
+                    "items", List.of(Map.of("text", fullCaption, "state", "warning"),
+                        Map.of("text", "Harder to verify", "state", "warning"))),
+                "right", Map.of("label", "AFTER", "title", "Clear contract",
+                    "items", List.of(Map.of("text", fullSubheading, "state", "good"),
+                        Map.of("text", "Easy to trace", "state", "good")))),
+            "Compare " + topicPhrase + ": clear contract se duplicate work aur confusion kam hota hai.", "steady"));
+        scenes.add(fallbackScene("flow_diagram", "SOLUTION", "bright", "Connect Every Handoff",
+            Map.of("nodes", List.of(
+                Map.of("label", "Input", "detail", "Capture context"),
+                Map.of("label", "Validate", "detail", "Apply one rule"),
+                Map.of("label", "Respond", "detail", "Return outcome"))),
+            "Ab " + topicPhrase + " ka input, validation aur response ek flow mein map karo.", "steady"));
+        scenes.add(fallbackScene("code_terminal", "BUILD", "dark", "Make The Rule Explicit",
+            Map.of("language", "JavaScript", "title", "Safe repeated events", "codeLines", List.of(
+                Map.of("text", "const event = receive();", "kind", "keyword"),
+                Map.of("text", "if (seen(event.id)) return;", "kind", "function"),
+                Map.of("text", "await handle(event);", "kind", "string"))),
+            "Code mein " + topicPhrase + " ke liye idempotency guard rakho, taaki repeated events safe rahen.", "steady"));
+        scenes.add(fallbackScene("metrics_summary", "VERIFY", "cool", "Watch The Right Signals",
+            Map.of("illustrative", true, "metrics", List.of(
+                Map.of("label", "Input", "value", "Known", "state", "good", "progress", 0.8),
+                Map.of("label", "Rule", "value", "Checked", "state", "active", "progress", 0.65),
+                Map.of("label", "Outcome", "value", "Traceable", "state", "good", "progress", 0.9))),
+            "Suno, " + topicPhrase + " ke teen signals: input, outcome, aur retry trace check karo.", "linger"));
+        scenes.add(fallbackScene("ui_card", "NEXT STEP", "light", "Ship With A Safety Net",
+            Map.of("app", "RELEASE CHECK", "title", "Before the next release", "status", "Ready to verify",
+                "rows", List.of(
+                    Map.of("label", "Failure path", "value", "Tested", "state", "good"),
+                    Map.of("label", "Recovery", "value", "Verified", "state", "active"),
+                    Map.of("label", "Owner", "value", "Assigned", "state", "neutral"))),
+            topicPhrase + " release se pehle failure path test karo, recovery verify karo.", "steady"));
+        scenes.add(fallbackScene("cta_card", "YOUR TURN", "warm", "Try This On Your Workflow",
+            Map.of("takeaway", "Simplify the flow. Test the edges.",
+                "action", "Share one lesson from your next build."),
+            "Bas, " + topicPhrase + " ka takeaway: flow simplify karo, test karo, lesson share karo.", "linger"));
         return new MotionStoryboard(topic, List.copyOf(scenes));
     }
 
     private MotionScene fallbackScene(String visualType, String badge, String tone, String headline,
-                                      Map<String, Object> visualData, String narration) {
+                                      Map<String, Object> visualData, String narration, String pace) {
         String safeNarration = cleanText(narration, 500);
         if (wordCount(safeNarration) < 10 || wordCount(safeNarration) > 14) {
             throw new IllegalStateException("Fallback Reel narration must contain ten to fourteen spoken words.");
         }
-        return new MotionScene(visualType, badge, tone, "steady", cleanText(headline, 100),
+        return new MotionScene(visualType, badge, tone, pace, cleanText(headline, 100),
             visualData, safeNarration);
     }
 
     private String buildMotionStoryboardPrompt(String title, String heading, String subheading, String caption) {
         return """
-            Create an engaging creator-grade vertical tech Reel storyboard grounded only in supplied information.
-            Return JSON with 6 to 8 scenes. Every scene must have visualType (flow_diagram, code_card, metric_bar,
-            before_after, checklist, or big_takeaway), badge (one or two words), headline (complete, punchy 3-6 words),
-            visualData (a structured object with nodes/edges, codeLines, metrics, before/after, checklist items, or takeaway),
-            narration, tone (warm, cool, dark, or bright), and pace (quick, steady, or linger).
-            Use all six visual types across the storyboard when possible, and never repeat adjacent visual types.
-            Narration must be a complete, conversational Hinglish sentence in Roman script with 10-14 words.
-            Avoid fragments, filler, meta words, unsupported numbers, invented results, and generic repeated advice.
-            If no factual metrics were supplied, metric bars must be marked illustrative and must not imply real results.
-            Preserve meaningful input wording in visualData; do not shorten source sentences into fragments.
+            Create a story-driven, high-craft vertical creator Reel about the supplied subject.
+            Return 7 to 9 scenes in this order: hook/problem, concrete scenario and UI walkthrough,
+            comparison, solution/architecture, code or implementation, verification signals, practical next step,
+            then takeaway and CTA. Include all eight beats when possible.
+            Every scene must have visualType (ui_card, comparison_ui, flow_diagram, code_terminal,
+            metrics_summary, or cta_card), badge (one or two words), headline (3-6 short words),
+            visualData (a structured object matching its visualType), narration, tone
+            (warm, cool, dark, bright, or light), and pace (quick, steady, or linger).
+            End with cta_card. Use concise, high-contrast UI copy: labels and values should be short phrases,
+            never paragraphs or multiple sentences inside cards. Avoid adjacent repeated visual types.
+            Narration must be a natural, conversational Hinglish sentence in Roman script with 10-14 words.
+            Avoid filler, meta words, unsupported numbers, invented results, and generic repeated advice.
+            For metrics_summary, use observable qualitative checks; mark metrics illustrative unless supplied facts
+            support real measurements. Preserve the supplied topic and meaningful source wording in the UI.
+            For ui_card, use app, title, status, and rows [{label, value, state}].
+            For comparison_ui, use left and right panels with label, title, and concise items [{text, state}].
+            For flow_diagram, use 2-4 nodes [{label, detail}].
+            For code_terminal, use language, title, and codeLines [{text, kind}].
+            For metrics_summary, use metrics [{label, value, state, progress}] and illustrative.
+            For cta_card, use takeaway and action.
             Return only JSON. Do not wrap it in markdown fences.
-            Example scene: {"visualType":"flow_diagram","badge":"SYSTEM FLOW","headline":"Connect Every Moving Part",
-              "visualData":{"nodes":[{"id":"a","label":"Input"},{"id":"b","label":"Process"}],
-              "edges":[{"from":"a","to":"b"}]},"narration":"Pehle input ko samjho, phir process ko clearly map karte hain.",
+            Example scene: {"visualType":"ui_card","badge":"THE GAP","headline":"A Small Gap Breaks Flow",
+              "visualData":{"app":"Workflow / 01","title":"A detail slips between steps","status":"Needs clarity",
+              "rows":[{"label":"Input","value":"Request context","state":"warning"}]},
+              "narration":"Suno, pehle request dekho, phir har handoff par context ko verify karo.",
               "tone":"cool","pace":"steady"}.
             Title: %s
             Image heading: %s
@@ -466,29 +527,33 @@ public class ReelGeneratorService {
             case "cool" -> new Color(73, 208, 255);
             case "dark" -> new Color(151, 124, 255);
             case "warm" -> new Color(255, 177, 80);
+            case "light" -> new Color(51, 108, 225);
             default -> new Color(65, 224, 184);
         };
+        boolean light = "light".equals(scene.tone());
+        Color titleColor = light ? new Color(23, 36, 58) : Color.WHITE;
         BufferedImage image = new BufferedImage(WIDTH, HEIGHT, BufferedImage.TYPE_INT_RGB);
         Graphics2D graphics = image.createGraphics();
         try {
-            graphics.setPaint(new GradientPaint(0, 0, new Color(11, 17, 34),
-                WIDTH, HEIGHT, new Color(19, 27, 49)));
+            graphics.setPaint(new GradientPaint(0, 0,
+                light ? new Color(237, 242, 248) : new Color(11, 17, 34),
+                WIDTH, HEIGHT, light ? new Color(213, 223, 237) : new Color(19, 27, 49)));
             graphics.fillRect(0, 0, WIDTH, HEIGHT);
             graphics.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
             graphics.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
 
-            graphics.setColor(new Color(24, 35, 61));
+            graphics.setColor(light ? new Color(218, 228, 241) : new Color(24, 35, 61));
             graphics.fillOval(720, 210, 500, 500);
-            graphics.setColor(new Color(15, 23, 42));
+            graphics.setColor(light ? new Color(228, 236, 246) : new Color(15, 23, 42));
             graphics.fillOval(775, 265, 390, 390);
             graphics.setColor(accent);
             graphics.fillRoundRect(76, 230, 14, 1370, 7, 7);
 
             graphics.setFont(new Font(Font.SANS_SERIF, Font.BOLD, 30));
-            graphics.setColor(new Color(220, 229, 244));
+            graphics.setColor(titleColor);
             graphics.drawString("SYSTEMCRAFT", 112, 124);
             graphics.setFont(new Font(Font.SANS_SERIF, Font.PLAIN, 22));
-            graphics.setColor(new Color(142, 158, 185));
+            graphics.setColor(light ? new Color(93, 109, 133) : new Color(142, 158, 185));
             drawWrapped(graphics, script.topic(), 112, 164, 680, 30, 2);
             graphics.setFont(new Font(Font.SANS_SERIF, Font.BOLD, 24));
             graphics.setColor(accent);
@@ -501,24 +566,17 @@ public class ReelGeneratorService {
             graphics.drawString(scene.badge().toUpperCase(Locale.ROOT), 112, cursorY);
             cursorY += 80;
             graphics.setFont(new Font(Font.SANS_SERIF, Font.BOLD, 72));
-            graphics.setColor(Color.WHITE);
+            graphics.setColor(titleColor);
             cursorY = drawWrapped(graphics, scene.headline(), 112, cursorY, 830, 92, 3) + 54;
+            drawStructuredVisual(graphics, scene, accent, Math.max(740, cursorY));
 
-            graphics.setColor(accent);
-            graphics.setFont(new Font(Font.SANS_SERIF, Font.BOLD, 27));
-            graphics.drawString(scene.visualType().replace('_', ' ').toUpperCase(Locale.ROOT), 112, cursorY);
-            cursorY += 48;
-            graphics.setColor(new Color(208, 218, 235));
-            graphics.setFont(new Font(Font.SANS_SERIF, Font.PLAIN, 30));
-            drawWrapped(graphics, scene.badge(), 112, cursorY, 830, 40, 2);
-
-            graphics.setColor(new Color(28, 39, 64));
+            graphics.setColor(light ? new Color(185, 198, 218) : new Color(28, 39, 64));
             graphics.fillRoundRect(112, 1660, 850, 2, 1, 1);
             graphics.setFont(new Font(Font.SANS_SERIF, Font.BOLD, 27));
             graphics.setColor(accent);
             drawWrapped(graphics, scene.narration(), 112, 1730, 850, 36, 2);
             graphics.setFont(new Font(Font.SANS_SERIF, Font.PLAIN, 24));
-            graphics.setColor(new Color(183, 195, 216));
+            graphics.setColor(light ? new Color(93, 109, 133) : new Color(183, 195, 216));
             graphics.drawString("@systemcraft2026", 112, 1790);
         } finally {
             graphics.dispose();
@@ -528,6 +586,154 @@ public class ReelGeneratorService {
         }
     }
 
+    private void drawStructuredVisual(Graphics2D graphics, MotionScene scene, Color accent, int top) {
+        int left = 112;
+        int width = 850;
+        int bottom = 1585;
+        Map<?, ?> data = scene.visualData();
+        graphics.setColor(new Color(23, 32, 52));
+        graphics.fillRoundRect(left, top, width, bottom - top, 32, 32);
+        graphics.setColor(new Color(50, 64, 91));
+        graphics.drawRoundRect(left, top, width, bottom - top, 32, 32);
+        graphics.setColor(accent);
+        graphics.setFont(new Font(Font.SANS_SERIF, Font.BOLD, 22));
+        graphics.drawString(scene.visualType().replace('_', ' ').toUpperCase(Locale.ROOT), left + 30, top + 50);
+
+        switch (scene.visualType()) {
+            case "ui_card" -> {
+                drawCardText(graphics, mapText(data, "title", "System status"), left + 30, top + 120,
+                    790, 36, 2, new Font(Font.SANS_SERIF, Font.BOLD, 34), Color.WHITE);
+                int rowY = top + 225;
+                for (Object value : mapList(data, "rows").stream().limit(4).toList()) {
+                    Map<?, ?> row = objectValue(value);
+                    graphics.setColor(new Color(35, 47, 70));
+                    graphics.fillRoundRect(left + 24, rowY - 38, 802, 92, 17, 17);
+                    graphics.setColor(accent);
+                    graphics.fillRoundRect(left + 42, rowY - 8, 12, 12, 6, 6);
+                    drawCardText(graphics, mapText(row, "label", "Status"), left + 70, rowY,
+                        230, 26, 2, new Font(Font.SANS_SERIF, Font.PLAIN, 20), new Color(169, 183, 205));
+                    drawCardText(graphics, mapText(row, "value", "Ready"), left + 330, rowY,
+                        450, 26, 2, new Font(Font.SANS_SERIF, Font.BOLD, 22), Color.WHITE);
+                    rowY += 118;
+                }
+            }
+            case "comparison_ui" -> {
+                for (int index = 0; index < 2; index++) {
+                    String side = index == 0 ? "left" : "right";
+                    Map<?, ?> panel = objectValue(data.get(side));
+                    int panelX = left + 24 + index * 410;
+                    graphics.setColor(index == 0 ? new Color(38, 43, 62) : new Color(34, 57, 57));
+                    graphics.fillRoundRect(panelX, top + 105, 390, 390, 22, 22);
+                    drawCardText(graphics, mapText(panel, "label", side.toUpperCase(Locale.ROOT)),
+                        panelX + 24, top + 155, 340, 23, 1,
+                        new Font(Font.SANS_SERIF, Font.BOLD, 18), accent);
+                    drawCardText(graphics, mapText(panel, "title", ""), panelX + 24, top + 215,
+                        340, 32, 2, new Font(Font.SANS_SERIF, Font.BOLD, 26), Color.WHITE);
+                    int itemY = top + 300;
+                    for (Object value : mapList(panel, "items").stream().limit(3).toList()) {
+                        Map<?, ?> item = objectValue(value);
+                        itemY = drawCardText(graphics, "- " + mapText(item, "text", ""),
+                            panelX + 24, itemY, 340, 26, 2,
+                            new Font(Font.SANS_SERIF, Font.PLAIN, 19), new Color(196, 207, 225)) + 18;
+                    }
+                }
+            }
+            case "flow_diagram" -> {
+                List<?> nodes = mapList(data, "nodes").stream().limit(4).toList();
+                int gap = 22;
+                int nodeWidth = (802 - gap * (Math.max(1, nodes.size()) - 1)) / Math.max(1, nodes.size());
+                int nodeY = top + 235;
+                for (int index = 0; index < nodes.size(); index++) {
+                    Map<?, ?> node = objectValue(nodes.get(index));
+                    int nodeX = left + 24 + index * (nodeWidth + gap);
+                    graphics.setColor(new Color(35, 47, 70));
+                    graphics.fillRoundRect(nodeX, nodeY, nodeWidth, 230, 20, 20);
+                    drawCardText(graphics, String.format(Locale.ROOT, "STEP %02d", index + 1),
+                        nodeX + 18, nodeY + 36, nodeWidth - 36, 20, 1,
+                        new Font(Font.SANS_SERIF, Font.BOLD, 16), accent);
+                    int labelY = drawCardText(graphics, mapText(node, "label", "Step"),
+                        nodeX + 18, nodeY + 95, nodeWidth - 36, 29, 2,
+                        new Font(Font.SANS_SERIF, Font.BOLD, 23), Color.WHITE);
+                    drawCardText(graphics, mapText(node, "detail", ""), nodeX + 18, labelY + 18,
+                        nodeWidth - 36, 25, 3, new Font(Font.SANS_SERIF, Font.PLAIN, 18),
+                        new Color(169, 183, 205));
+                    if (index < nodes.size() - 1) {
+                        graphics.setColor(accent);
+                        graphics.setFont(new Font(Font.SANS_SERIF, Font.BOLD, 28));
+                        graphics.drawString(">", nodeX + nodeWidth + 4, nodeY + 132);
+                    }
+                }
+            }
+            case "code_terminal" -> {
+                drawCardText(graphics, mapText(data, "title", "Implementation"), left + 30, top + 120,
+                    790, 32, 2, new Font(Font.SANS_SERIF, Font.BOLD, 26), Color.WHITE);
+                int lineY = top + 205;
+                for (Object value : mapList(data, "codeLines").stream().limit(6).toList()) {
+                    Map<?, ?> line = objectValue(value);
+                    String code = value instanceof String text ? text : mapText(line, "text", "");
+                    lineY = drawCardText(graphics, code, left + 42, lineY, 760, 30, 2,
+                        new Font(Font.MONOSPACED, Font.PLAIN, 20), new Color(219, 228, 243)) + 25;
+                }
+            }
+            case "metrics_summary" -> {
+                int rowY = top + 150;
+                for (Object value : mapList(data, "metrics").stream().limit(4).toList()) {
+                    Map<?, ?> metric = objectValue(value);
+                    drawCardText(graphics, mapText(metric, "label", "Signal"), left + 30, rowY,
+                        360, 28, 1, new Font(Font.SANS_SERIF, Font.BOLD, 22), Color.WHITE);
+                    drawCardText(graphics, mapText(metric, "value", "Check"), left + 570, rowY,
+                        240, 28, 1, new Font(Font.SANS_SERIF, Font.BOLD, 22), accent);
+                    graphics.setColor(new Color(47, 61, 84));
+                    graphics.fillRoundRect(left + 30, rowY + 24, 780, 16, 8, 8);
+                    Object progress = metric.get("progress");
+                    double fraction = progress instanceof Number number ? number.doubleValue() : 0.65;
+                    graphics.setColor(accent);
+                    graphics.fillRoundRect(left + 30, rowY + 24,
+                        (int) (780 * Math.max(0.12, Math.min(1, fraction))), 16, 8, 8);
+                    rowY += 112;
+                }
+                if (Boolean.TRUE.equals(data.get("illustrative"))) {
+                    drawCardText(graphics, "QUALITATIVE CHECKS | ILLUSTRATIVE", left + 30, top + 620,
+                        780, 20, 1, new Font(Font.SANS_SERIF, Font.BOLD, 16), new Color(169, 183, 205));
+                }
+            }
+            case "cta_card" -> {
+                graphics.setColor(accent);
+                graphics.fillRoundRect(left + 25, top + 105, 800, 360, 28, 28);
+                drawCardText(graphics, mapText(data, "takeaway", "Keep the main idea clear."),
+                    left + 55, top + 235, 730, 46, 3,
+                    new Font(Font.SANS_SERIF, Font.BOLD, 38), new Color(16, 19, 27));
+                drawCardText(graphics, mapText(data, "action", "Try it, then share what you learned."),
+                    left + 55, top + 360, 730, 30, 2,
+                    new Font(Font.SANS_SERIF, Font.PLAIN, 22), new Color(16, 19, 27));
+            }
+            default -> drawCardText(graphics, scene.badge(), left + 30, top + 120, width - 60,
+                40, 3, new Font(Font.SANS_SERIF, Font.BOLD, 28), Color.WHITE);
+        }
+    }
+
+    private int drawCardText(Graphics2D graphics, String text, int x, int y, int width,
+                             int lineHeight, int maxLines, Font font, Color color) {
+        graphics.setFont(font);
+        graphics.setColor(color);
+        return drawWrapped(graphics, text, x, y, width, lineHeight, maxLines);
+    }
+
+    private Map<?, ?> objectValue(Object value) {
+        return value instanceof Map<?, ?> map ? map : Map.of();
+    }
+
+    private List<?> mapList(Map<?, ?> data, String key) {
+        Object value = data.get(key);
+        return value instanceof List<?> list ? list : List.of();
+    }
+
+    private String mapText(Map<?, ?> data, String key, String fallback) {
+        Object value = data.get(key);
+        if (value instanceof String text && !text.isBlank()) return displayText(text, 80);
+        if (value instanceof Number number) return number.toString();
+        return fallback;
+    }
     private int drawWrapped(Graphics2D graphics, String text, int x, int y,
                             int maxWidth, int lineHeight, int maxLines) {
         String normalized = cleanText(text, 360);
@@ -741,6 +947,26 @@ public class ReelGeneratorService {
 
     private String cleanSourceText(String value) {
         return value == null ? "" : value.replaceAll("\\s+", " ").trim();
+    }
+
+    private String displayText(String value, int maxLength) {
+        String normalized = cleanSourceText(value);
+        if (normalized.length() <= maxLength) return normalized;
+        int cutoff = normalized.lastIndexOf(' ', maxLength - 1);
+        if (cutoff < maxLength / 2) cutoff = maxLength - 1;
+        return normalized.substring(0, cutoff).stripTrailing() + "…";
+    }
+
+    private String firstSentence(String value) {
+        String normalized = cleanSourceText(value);
+        return normalized.split("(?<=[.!?])\\s+", 2)[0];
+    }
+
+    private String leadingWords(String value, int count) {
+        String normalized = cleanSourceText(value);
+        if (normalized.isBlank()) return "this idea";
+        String[] words = normalized.split("\\s+");
+        return String.join(" ", java.util.Arrays.copyOf(words, Math.min(count, words.length)));
     }
 
     private String firstNonBlank(String... values) {

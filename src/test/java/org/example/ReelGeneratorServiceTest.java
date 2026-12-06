@@ -9,6 +9,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.springframework.mock.env.MockEnvironment;
 
 import java.io.ByteArrayInputStream;
+import java.lang.reflect.InvocationTargetException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.lang.reflect.Method;
@@ -24,7 +25,7 @@ class ReelGeneratorServiceTest {
     Path outputDirectory;
 
     @Test
-    void fallbackStoryboardHasSevenStructuredScenesAndCompleteNarration() throws Exception {
+    void fallbackStoryboardHasEightStructuredStoryBeatsAndCompleteNarration() throws Exception {
         ObjectMapper mapper = new ObjectMapper();
         ReelGeneratorService generator = new ReelGeneratorService(mapper,
             new MockEnvironment()
@@ -35,11 +36,15 @@ class ReelGeneratorServiceTest {
             "OAuth token workflows", "Secure integrations", "Keep credentials private", "Use server-side secrets."));
 
         assertEquals("OAuth token workflows", storyboard.path("topic").asText());
-        assertEquals(7, storyboard.path("scenes").size());
-        assertEquals("flow_diagram", storyboard.path("scenes").get(0).path("visualType").asText());
-        assertTrue(storyboard.path("scenes").get(0).path("headline").asText().contains("Flow"));
-        assertTrue(storyboard.path("scenes").get(0).path("visualData").path("nodes").isArray());
+        assertEquals(8, storyboard.path("scenes").size());
+        assertEquals("ui_card", storyboard.path("scenes").get(0).path("visualType").asText());
+        assertTrue(storyboard.path("scenes").get(0).path("visualData").path("rows").isArray());
+        assertEquals("cta_card", storyboard.path("scenes").get(7).path("visualType").asText());
         assertTrue(storyboard.path("scenes").get(0).path("narration").asText().startsWith("Suno,"));
+        assertTrue(List.of("ui_card", "comparison_ui", "flow_diagram", "code_terminal",
+                "metrics_summary", "cta_card").containsAll(
+                java.util.stream.StreamSupport.stream(storyboard.path("scenes").spliterator(), false)
+                    .map(scene -> scene.path("visualType").asText()).toList()));
         for (JsonNode scene : storyboard.path("scenes")) {
             int narrationWords = scene.path("narration").asText().trim().split("\\s+").length;
             int headlineWords = scene.path("headline").asText().trim().split("\\s+").length;
@@ -65,31 +70,33 @@ class ReelGeneratorServiceTest {
             "Protect night vision. Use red light. Check the moon phase."));
         String encodedScenes = storyboard.path("scenes").toString();
 
-        assertEquals(7, storyboard.path("scenes").size());
+        assertEquals(8, storyboard.path("scenes").size());
         assertTrue(encodedScenes.contains("Desert night sky"));
         assertTrue(encodedScenes.contains("Find the Milky Way"));
         assertTrue(encodedScenes.contains("Dark adaptation"));
-        assertTrue(encodedScenes.contains("red light"));
-        assertEquals("Desert night sky",
-            storyboard.path("scenes").get(0).path("visualData").path("nodes").get(0).path("label").asText());
-        assertEquals("Protect night vision. Use red light. Check the moon phase.",
-            storyboard.path("scenes").get(3).path("visualData").path("before").path("text").asText());
+        assertTrue(encodedScenes.contains("Protect night vision."));
     }
 
     @Test
-    void acceptsThreeAndFiveGeminiScenes() throws Exception {
-        assertEquals(3, parseGeminiStoryboardSceneCount(3, false));
-        assertEquals(5, parseGeminiStoryboardSceneCount(5, false));
+    void acceptsSevenAndNineGeminiScenes() throws Exception {
+        assertEquals(7, parseGeminiStoryboardSceneCount(7, true));
+        assertEquals(9, parseGeminiStoryboardSceneCount(9, true));
+    }
+
+    @Test
+    void rejectsShortStoryboardsAndMissingFinalCta() {
+        assertThrows(InvocationTargetException.class, () -> parseGeminiStoryboard(6, true));
+        assertThrows(InvocationTargetException.class, () -> parseGeminiStoryboard(7, false));
     }
 
     @Test
     void trimsLargeGeminiStoryboardsAndPreservesFinalTakeaway() throws Exception {
         Object parsed = parseGeminiStoryboard(12, true);
-        assertEquals(8, parsedScenes(parsed).size());
-        Object finalScene = parsedScenes(parsed).get(7);
+        assertEquals(9, parsedScenes(parsed).size());
+        Object finalScene = parsedScenes(parsed).get(8);
         Method visualType = finalScene.getClass().getDeclaredMethod("visualType");
         visualType.setAccessible(true);
-        assertEquals("big_takeaway", visualType.invoke(finalScene));
+        assertEquals("cta_card", visualType.invoke(finalScene));
     }
 
     @Test
@@ -126,30 +133,44 @@ class ReelGeneratorServiceTest {
     private Object parseGeminiStoryboard(int sceneCount, boolean finalTakeaway) throws Exception {
         ObjectMapper mapper = new ObjectMapper();
         ArrayNode scenes = mapper.createArrayNode();
-        String[] visualTypes = {"flow_diagram", "code_card", "metric_bar", "before_after",
-            "checklist", "big_takeaway"};
+        String[] visualTypes = {"ui_card", "flow_diagram", "comparison_ui", "code_terminal",
+            "metrics_summary", "flow_diagram", "comparison_ui"};
         for (int index = 0; index < sceneCount; index++) {
             String visualType = finalTakeaway && index == sceneCount - 1
-                ? "big_takeaway" : visualTypes[index % (finalTakeaway ? visualTypes.length - 1 : visualTypes.length)];
+                ? "cta_card" : visualTypes[index % visualTypes.length];
             ObjectNode scene = mapper.createObjectNode()
                 .put("visualType", visualType)
-                .put("badge", finalTakeaway && index == sceneCount - 1 ? "TAKEAWAY" : "SYSTEM FLOW")
+                .put("badge", finalTakeaway && index == sceneCount - 1 ? "YOUR TURN" : "SYSTEM FLOW")
                 .put("headline", finalTakeaway && index == sceneCount - 1
-                    ? "One Last Thought" : "Connect Every Moving Part")
+                    ? "Try This On Your Workflow" : "Connect Every Moving Part")
                 .put("tone", "cool")
                 .put("pace", "steady")
                 .put("narration", "Pehle input ko samjho, phir process ko clearly map karte hain.");
             ObjectNode visualData = mapper.createObjectNode();
             switch (visualType) {
-                case "flow_diagram" -> visualData.putArray("nodes").addObject().put("label", "Input");
-                case "code_card" -> visualData.putArray("codeLines").add("const input = true;");
-                case "metric_bar" -> visualData.putArray("metrics").addObject().put("label", "Focus").put("value", 75);
-                case "before_after" -> visualData.putObject("before").put("label", "Before");
-                case "checklist" -> visualData.putArray("items").addObject().put("label", "Check input");
-                case "big_takeaway" -> visualData.put("takeaway", "Keep the main idea clear.");
+                case "ui_card" -> {
+                    visualData.put("title", "Review the request");
+                    visualData.putArray("rows").addObject().put("label", "Input").put("value", "Known");
+                }
+                case "flow_diagram" -> {
+                    visualData.putArray("nodes").addObject().put("label", "Input");
+                    visualData.withArray("nodes").addObject().put("label", "Outcome");
+                }
+                case "comparison_ui" -> {
+                    ObjectNode left = visualData.putObject("left").put("label", "Before")
+                        .put("title", "Current process");
+                    left.putArray("items").addObject().put("text", "Needs review");
+                    ObjectNode right = visualData.putObject("right").put("label", "After")
+                        .put("title", "Clear process");
+                    right.putArray("items").addObject().put("text", "Easy to trace");
+                }
+                case "code_terminal" -> visualData.putArray("codeLines").addObject().put("text", "return true;");
+                case "metrics_summary" -> visualData.putArray("metrics").addObject()
+                    .put("label", "Focus").put("value", "Clear");
+                case "cta_card" -> visualData.put("takeaway", "Keep the main idea clear.")
+                    .put("action", "Try it on your next build.");
                 default -> throw new IllegalStateException("Unexpected visual type");
             }
-            if ("before_after".equals(visualType)) visualData.putObject("after").put("label", "After");
             scene.set("visualData", visualData);
             scenes.add(scene);
         }
@@ -166,7 +187,6 @@ class ReelGeneratorServiceTest {
         parser.setAccessible(true);
         return parser.invoke(generator, response, "Title", "Heading", "Subheading", "Caption");
     }
-
     @SuppressWarnings("unchecked")
     private List<Object> parsedScenes(Object storyboard) throws Exception {
         Method scenes = storyboard.getClass().getDeclaredMethod("scenes");
