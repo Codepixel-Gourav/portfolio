@@ -61,9 +61,7 @@ public class TelegramApprovalService {
         if (!configured()) return;
         if (!webhookRegistered && !registerWebhook()) return;
         for (InstagramAutomationService.ApprovalPost post : automation.pendingApprovals()) {
-            if ("REEL".equalsIgnoreCase(post.mediaType())
-                    && automation.externalReelRendererConfigured()
-                    && !automation.hasGeneratedReel(post.id())) {
+            if ("REEL".equalsIgnoreCase(post.mediaType()) && !automation.hasGeneratedReel(post.id())) {
                 continue;
             }
             try {
@@ -130,9 +128,7 @@ public class TelegramApprovalService {
         }
         InstagramAutomationService.ApprovalPost post = automation.pendingApprovalForNotice(postId);
         if (post == null) return false;
-        if ("REEL".equalsIgnoreCase(post.mediaType())
-                && automation.externalReelRendererConfigured()
-                && !automation.hasGeneratedReel(postId)) {
+        if ("REEL".equalsIgnoreCase(post.mediaType()) && !automation.hasGeneratedReel(postId)) {
             return false;
         }
         try {

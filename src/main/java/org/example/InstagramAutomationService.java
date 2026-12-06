@@ -93,7 +93,6 @@ public class InstagramAutomationService {
     private final String githubReelToken;
     private final String githubReelRepository;
     private final String githubReelRef;
-    private final boolean reelRenderSecretConfigured;
     private final boolean webhookConfigured;
     private final boolean telegramApprovalConfigured;
 
@@ -110,7 +109,6 @@ public class InstagramAutomationService {
         this.githubReelToken = env.getProperty("github.reel-token", "");
         this.githubReelRepository = env.getProperty("github.reel-repository", "Codepixel-Gourav/portfolio");
         this.githubReelRef = env.getProperty("github.reel-ref", "main");
-        this.reelRenderSecretConfigured = !env.getProperty("reel.render-secret", "").isBlank();
         this.webhookConfigured = !env.getProperty("meta.webhook-verify-token", "").isBlank()
                 && !env.getProperty("meta.app-secret", "").isBlank();
         this.telegramApprovalConfigured = !env.getProperty("telegram.bot-token", "").isBlank()
@@ -393,10 +391,6 @@ public class InstagramAutomationService {
             return existing;
         }
         throw new IllegalStateException("Faceless Reel rendering has not uploaded a video for post " + postId + ".");
-    }
-
-    public boolean externalReelRendererConfigured() {
-        return !githubReelToken.isBlank() && reelRenderSecretConfigured;
     }
 
     public boolean telegramApprovalConfigured() {
