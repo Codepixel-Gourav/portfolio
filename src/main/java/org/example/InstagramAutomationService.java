@@ -249,15 +249,17 @@ public class InstagramAutomationService {
                     || githubReelRef.isBlank()) {
                 throw new IllegalStateException("GitHub Reel renderer repository or ref is invalid.");
             }
-            String storyboard = reelGenerator.generateMotionStoryboard(
-                draft.title(), draft.imageHeading(), draft.imageSubheading(), draft.caption());
-            String style = mapper.readTree(storyboard).path("style").asText("");
+            String draftContext = String.join("\n",
+                draft.imageHeading() == null ? "" : draft.imageHeading(),
+                draft.imageSubheading() == null ? "" : draft.imageSubheading(),
+                draft.caption() == null ? "" : draft.caption());
+            ReelGeneratorService.CreativeDirection direction =
+                reelGenerator.generateCreativeDirection(postId, draft.title(), draftContext);
             if (!List.of("night-file", "deep-dive", "paper-atlas", "inside-out", "stick-story", "tall-tale")
-                    .contains(style)) {
-                throw new IllegalStateException("Generated Reel storyboard has an unsupported faceless style.");
+                    .contains(direction.style())) {
+                throw new IllegalStateException("Generated Reel direction has an unsupported faceless style.");
             }
-            String storyboardBase64 = Base64.getEncoder()
-                .encodeToString(storyboard.getBytes(StandardCharsets.UTF_8));
+            String callbackUrl = DEFAULT_SITE_URL + "/api/public/social-reel/" + postId;
             URI dispatchUri = UriComponentsBuilder.fromUriString(
                     "https://api.github.com/repos/{owner}/{repo}/actions/workflows/render-reel.yml/dispatches")
                 .buildAndExpand(repository[0], repository[1])
@@ -270,11 +272,15 @@ public class InstagramAutomationService {
                 "ref", githubReelRef,
                 "inputs", Map.of(
                     "post_id", Long.toString(postId),
-                    "style", style,
-                    "storyboard_b64", storyboardBase64));
+                    "topic", direction.topic(),
+                    "style", direction.style(),
+                    "hook", direction.hook(),
+                    "angle", direction.angle(),
+                    "callback_url", callbackUrl));
             rest.postForEntity(dispatchUri, new HttpEntity<>(request, headers), String.class);
             dispatched = true;
-            LOG.info("Dispatched GitHub Reel renderer; postId={}, repository={}", postId, githubReelRepository);
+            LOG.info("Dispatched GitHub Reel renderer; postId={}, style={}, repository={}",
+                postId, direction.style(), githubReelRepository);
         } catch (RestClientResponseException e) {
             failureReason = "GitHub Reel render dispatch failed with HTTP " + e.getStatusCode().value() + ".";
             LOG.error("GitHub Reel render dispatch failed; postId={}, status={}", postId, e.getStatusCode());

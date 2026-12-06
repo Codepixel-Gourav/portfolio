@@ -45,7 +45,6 @@ public class AutoContentService {
         IdeaHunterService.ContentIdea idea = ideaHunter.huntReelIdea();
         InstagramAutomationService.Draft draft = toDraft(idea);
         long postId = automation.replacePendingApprovalWithReel(previousPostId, draft);
-        automation.dispatchReelRendererForDraft(postId, draft);
         return generated(postId, idea);
     }
 

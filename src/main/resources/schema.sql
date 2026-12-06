@@ -51,6 +51,17 @@ UPDATE instagram_posts SET status='PENDING_APPROVAL',updated_at=CURRENT_TIMESTAM
 WHERE status='APPROVED' AND approval_notified_at IS NULL;
 CREATE INDEX IF NOT EXISTS idx_instagram_posts_due ON instagram_posts (scheduled_at) WHERE status = 'APPROVED';
 
+CREATE TABLE IF NOT EXISTS used_topics (
+    id BIGSERIAL PRIMARY KEY,
+    post_id BIGINT NOT NULL UNIQUE REFERENCES instagram_posts(id) ON DELETE CASCADE,
+    topic VARCHAR(180) NOT NULL,
+    style VARCHAR(32) NOT NULL,
+    hook VARCHAR(240) NOT NULL,
+    angle VARCHAR(500) NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_used_topics_recent ON used_topics (created_at DESC);
+
 CREATE TABLE IF NOT EXISTS instagram_webhook_events (
     event_id VARCHAR(240) PRIMARY KEY,
     event_type VARCHAR(24) NOT NULL,

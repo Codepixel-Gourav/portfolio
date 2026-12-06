@@ -7,8 +7,8 @@ on:
         description: Instagram post id
         required: true
         type: string
-      storyboard_b64:
-        description: Base64-encoded faceless-shorts storyboard and script
+      topic:
+        description: Selected engineering or AI topic
         required: true
         type: string
       style:
@@ -22,6 +22,18 @@ on:
           - inside-out
           - stick-story
           - tall-tale
+      hook:
+        description: Story hook for the creative director
+        required: true
+        type: string
+      angle:
+        description: Story arc for the creative director
+        required: true
+        type: string
+      callback_url:
+        description: HTTPS Render callback base URL for this post
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -38,16 +50,50 @@ jobs:
       - name: Check out source
         id: checkout
         uses: actions/checkout@v4
+
       - name: Set up Node
         id: setup_node
         uses: actions/setup-node@v4
         with:
           node-version: "22"
+
       - name: Set up Python
         id: setup_python
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+
+      - name: Validate dispatch inputs
+        id: validate_inputs
+        env:
+          POST_ID: ${{ inputs.post_id }}
+          CALLBACK_URL: ${{ inputs.callback_url }}
+        run: |
+          set -Eeuo pipefail
+          if [[ ! "$POST_ID" =~ ^[1-9][0-9]*$ ]]; then
+            echo "::error::post_id must be a positive integer." >&2
+            exit 1
+          fi
+          CALLBACK_URL="$CALLBACK_URL" POST_ID="$POST_ID" python -c '
+          import os
+          from urllib.parse import urlparse
+          callback = urlparse(os.environ["CALLBACK_URL"])
+          post_id = os.environ["POST_ID"]
+          expected_path = f"/api/public/social-reel/{post_id}"
+          valid = (
+              callback.scheme == "https"
+              and callback.hostname == "portfolio-ic6d.onrender.com"
+              and callback.username is None
+              and callback.password is None
+              and callback.port in (None, 443)
+              and callback.path == expected_path
+              and not callback.query
+              and not callback.fragment
+          )
+          if not valid:
+              raise SystemExit("callback_url must be an HTTPS Render host and the exact callback path for post_id.")
+          '
+
       - name: Install rendering tools
         id: install_tools
         timeout-minutes: 15
@@ -73,31 +119,27 @@ jobs:
           echo "[dependencies] Rendering tools, neural voice, fonts, and Chromium are ready."
         working-directory: reel-renderer
 
-      - name: Write storyboard
-        id: storyboard
+      - name: Generate the script and animated scenes
+        id: director
+        timeout-minutes: 15
         env:
-          STORYBOARD_B64: ${{ inputs.storyboard_b64 }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_MODEL: gemini-3.5-flash-lite
           STYLE: ${{ inputs.style }}
+          TOPIC: ${{ inputs.topic }}
+          HOOK: ${{ inputs.hook }}
+          ANGLE: ${{ inputs.angle }}
         run: |
           set -Eeuo pipefail
-          echo "[storyboard] Decoding and validating faceless-shorts storyboard JSON..."
-          if ! printf '%s' "$STORYBOARD_B64" | base64 --decode > reel-renderer/storyboard.json; then
-            echo "::error::Could not decode storyboard_b64." >&2
-            exit 1
-          fi
-          if ! python -c 'import json,os,sys; p=json.load(open(sys.argv[1],encoding="utf-8")); s=os.environ["STYLE"]; assert p.get("style")==s, "dispatch style does not match storyboard"; assert s in {"night-file","deep-dive","paper-atlas","inside-out","stick-story","tall-tale"}' reel-renderer/storyboard.json; then
-            echo "::error::Storyboard JSON or selected style is invalid." >&2
-            exit 1
-          fi
-          echo "[storyboard] JSON is valid."
+          mkdir -p /tmp/reel-job
+          node faceless-shorts/ai-director.mjs /tmp/reel-job
 
-      - name: Render Reel
+      - name: Render voice, captions, and video
         id: render
         timeout-minutes: 50
-        env:
-          STYLE: ${{ inputs.style }}
-        run: npm run render -- storyboard.json "$STYLE" reel.mp4
-        working-directory: reel-renderer
+        run: |
+          set -Eeuo pipefail
+          python faceless-shorts/scripts/render_reel.py /tmp/reel-job/project /tmp/reel-job/reel.mp4
 
       - name: Verify Reel format
         id: verify
@@ -106,59 +148,58 @@ jobs:
           set -Eeuo pipefail
           echo "[verify] Checking Reel dimensions and frame rate..."
           if ! ffprobe -v error -select_streams v:0 \
-            -show_entries stream=width,height,r_frame_rate -of json reel.mp4 \
+            -show_entries stream=width,height,r_frame_rate -of json /tmp/reel-job/reel.mp4 \
             | python -c 'import json,sys; s=json.load(sys.stdin)["streams"][0]; assert (s["width"],s["height"],s["r_frame_rate"]) == (1080,1920,"24/1"), s'; then
             echo "::error::Reel format validation failed; expected 1080x1920 at 24 FPS." >&2
             exit 1
           fi
           echo "[verify] Reel format is valid."
-        working-directory: reel-renderer
 
       - name: Upload Reel and send approval preview
         id: upload
-        timeout-minutes: 1
+        timeout-minutes: 3
         env:
           POST_ID: ${{ inputs.post_id }}
+          CALLBACK_URL: ${{ inputs.callback_url }}
           STYLE: ${{ inputs.style }}
           REEL_RENDER_SECRET: ${{ secrets.REEL_RENDER_SECRET }}
         run: |
           set -Eeuo pipefail
-          if [[ ! "$POST_ID" =~ ^[0-9]+$ ]]; then
-            echo "post_id must be a positive integer" >&2
-            exit 1
-          fi
           if [[ -z "$REEL_RENDER_SECRET" ]]; then
             echo "::error::REEL_RENDER_SECRET is not configured." >&2
             exit 1
           fi
-          echo "[4/4] Sending callback..."
+          echo "[upload] Sending rendered Reel callback..."
           curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 50 \
             --retry 1 --retry-max-time 55 \
             -X POST \
             -H "X-Reel-Secret: $REEL_RENDER_SECRET" \
             -H "Content-Type: video/mp4" \
-            --data-binary @reel-renderer/reel.mp4 \
-            "https://portfolio-ic6d.onrender.com/api/public/social-reel/$POST_ID/upload"
+            --data-binary @/tmp/reel-job/reel.mp4 \
+            "$CALLBACK_URL/upload"
 
       - name: Report Reel render failure to Render
         if: ${{ failure() }}
         timeout-minutes: 3
         env:
           POST_ID: ${{ inputs.post_id }}
+          CALLBACK_URL: ${{ inputs.callback_url }}
           STYLE: ${{ inputs.style }}
           REEL_RENDER_SECRET: ${{ secrets.REEL_RENDER_SECRET }}
           CHECKOUT_OUTCOME: ${{ steps.checkout.outcome }}
           NODE_OUTCOME: ${{ steps.setup_node.outcome }}
           PYTHON_OUTCOME: ${{ steps.setup_python.outcome }}
+          INPUT_OUTCOME: ${{ steps.validate_inputs.outcome }}
           INSTALL_OUTCOME: ${{ steps.install_tools.outcome }}
-          STYLE_OUTCOME: ${{ steps.storyboard.outcome }}
+          DIRECTOR_OUTCOME: ${{ steps.director.outcome }}
           RENDER_OUTCOME: ${{ steps.render.outcome }}
           VERIFY_OUTCOME: ${{ steps.verify.outcome }}
           UPLOAD_OUTCOME: ${{ steps.upload.outcome }}
+          DIRECTOR_ERROR: ${{ steps.director.outputs.failure_message }}
           RENDER_ERROR: ${{ steps.render.outputs.failure_message }}
         run: |
           set -Eeuo pipefail
-          if [[ ! "$POST_ID" =~ ^[0-9]+$ ]]; then
+          if [[ ! "$POST_ID" =~ ^[1-9][0-9]*$ ]]; then
             echo "::error::Cannot notify Render: post_id is not a positive integer." >&2
             exit 1
           fi
@@ -166,27 +207,42 @@ jobs:
             echo "::error::Cannot notify Render: REEL_RENDER_SECRET is not configured." >&2
             exit 1
           fi
+          CALLBACK_URL="$CALLBACK_URL" POST_ID="$POST_ID" python -c '
+          import os
+          from urllib.parse import urlparse
+          callback = urlparse(os.environ["CALLBACK_URL"])
+          expected_path = "/api/public/social-reel/" + os.environ["POST_ID"]
+          if (callback.scheme != "https"
+              or callback.hostname != "portfolio-ic6d.onrender.com"
+              or callback.username is not None
+              or callback.password is not None
+              or callback.port not in (None, 443)
+              or callback.path != expected_path
+              or callback.query
+              or callback.fragment):
+              raise SystemExit("Refusing to send failure callback to an untrusted callback_url.")
+          '
           FAILURE_STAGE="preparing the runner"
           if [[ "$CHECKOUT_OUTCOME" == failure ]]; then FAILURE_STAGE="checking out source"; fi
           if [[ "$NODE_OUTCOME" == failure ]]; then FAILURE_STAGE="setting up Node"; fi
           if [[ "$PYTHON_OUTCOME" == failure ]]; then FAILURE_STAGE="setting up Python"; fi
+          if [[ "$INPUT_OUTCOME" == failure ]]; then FAILURE_STAGE="validating dispatch inputs"; fi
           if [[ "$INSTALL_OUTCOME" == failure ]]; then FAILURE_STAGE="installing rendering dependencies"; fi
-          if [[ "$STYLE_OUTCOME" == failure ]]; then FAILURE_STAGE="decoding or validating the faceless storyboard"; fi
+          if [[ "$DIRECTOR_OUTCOME" == failure ]]; then FAILURE_STAGE="generating the creative direction and animated scenes"; fi
           if [[ "$RENDER_OUTCOME" == failure ]]; then FAILURE_STAGE="rendering the ${STYLE} faceless Reel"; fi
           if [[ "$VERIFY_OUTCOME" == failure ]]; then FAILURE_STAGE="verifying the rendered Reel"; fi
           if [[ "$UPLOAD_OUTCOME" == failure ]]; then FAILURE_STAGE="uploading the Reel or sending its approval preview"; fi
           FAILURE_MESSAGE="GitHub Actions failed while ${FAILURE_STAGE}."
-          if [[ -n "$RENDER_ERROR" ]]; then
-            FAILURE_MESSAGE="${FAILURE_MESSAGE} ${RENDER_ERROR}"
-          fi
+          if [[ -n "$DIRECTOR_ERROR" ]]; then FAILURE_MESSAGE="${FAILURE_MESSAGE} ${DIRECTOR_ERROR}"; fi
+          if [[ -n "$RENDER_ERROR" ]]; then FAILURE_MESSAGE="${FAILURE_MESSAGE} ${RENDER_ERROR}"; fi
           FAILURE_MESSAGE="${FAILURE_MESSAGE} Run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
           export FAILURE_MESSAGE
           echo "[failure callback] Updating Render post ${POST_ID}: ${FAILURE_MESSAGE}"
-          python -c 'import json,os; print(json.dumps({"message":os.environ["FAILURE_MESSAGE"]}))' > failure.json
+          python -c 'import json,os; print(json.dumps({"message":os.environ["FAILURE_MESSAGE"]}))' > /tmp/reel-failure.json
           curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 50 \
             --retry 1 --retry-max-time 55 \
             -X POST \
             -H "X-Reel-Secret: $REEL_RENDER_SECRET" \
             -H "Content-Type: application/json" \
-            --data-binary @failure.json \
-            "https://portfolio-ic6d.onrender.com/api/public/social-reel/$POST_ID/failure"
+            --data-binary @/tmp/reel-failure.json \
+            "$CALLBACK_URL/failure"

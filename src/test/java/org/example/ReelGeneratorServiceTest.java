@@ -17,6 +17,7 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -71,6 +72,27 @@ class ReelGeneratorServiceTest {
 
         assertEquals("paper-atlas", history.path("style").asText());
         assertEquals("deep-dive", health.path("style").asText());
+    }
+
+    @Test
+    void creativeDirectionReadsUsedTopicsAndAvoidsTheMostRecentStyle() {
+        StubHistoryJdbcTemplate jdbc = new StubHistoryJdbcTemplate();
+        ReelGeneratorService generator = new ReelGeneratorService(jdbc, new ObjectMapper(),
+            new MockEnvironment().withProperty("gemini.api-key", ""));
+
+        ReelGeneratorService.CreativeDirection direction =
+            generator.generateCreativeDirection("OAuth token workflows");
+        ReelGeneratorService.CreativeDirection alternated =
+            generator.generateCreativeDirection("OAuth token workflows", List.of("old topic"), List.of("night-file"));
+
+        assertTrue(jdbc.querySql.contains("FROM used_topics"));
+        assertEquals("OAuth token workflows", direction.topic());
+        assertEquals("night-file", direction.style());
+        assertEquals("deep-dive", alternated.style());
+        assertFalse(direction.hook().contains("..."));
+        assertFalse(direction.angle().contains("..."));
+        assertThrows(IllegalArgumentException.class, () -> generator.generateCreativeDirection(
+            "OAuth token workflows", List.of("oauth TOKEN workflows"), List.of()));
     }
 
     @Test
@@ -188,5 +210,15 @@ class ReelGeneratorServiceTest {
         Method scenes = storyboard.getClass().getDeclaredMethod("scenes");
         scenes.setAccessible(true);
         return (List<Object>) scenes.invoke(storyboard);
+    }
+
+    private static class StubHistoryJdbcTemplate extends org.springframework.jdbc.core.JdbcTemplate {
+        private String querySql;
+
+        @Override
+        public <T> List<T> query(String sql, org.springframework.jdbc.core.RowMapper<T> rowMapper) {
+            querySql = sql;
+            return List.of();
+        }
     }
 }

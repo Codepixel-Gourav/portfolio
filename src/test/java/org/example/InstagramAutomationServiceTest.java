@@ -1,7 +1,6 @@
 package org.example;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.JsonNode;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.env.MockEnvironment;
@@ -11,8 +10,6 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.client.RestTemplate;
 
 import java.net.URI;
-import java.nio.charset.StandardCharsets;
-import java.util.Base64;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -73,9 +70,10 @@ class InstagramAutomationServiceTest {
     }
 
     @Test
-    void workflowDispatchPassesTheSelectedStyleAndFacelessStoryboard() throws Exception {
+    void workflowDispatchPassesCreativeDirectionAndCallbackMetadata() {
         CapturingRestTemplate rest = new CapturingRestTemplate();
-        InstagramAutomationService automation = service(new StubJdbcTemplate(), rest,
+        StubJdbcTemplate jdbc = new StubJdbcTemplate();
+        InstagramAutomationService automation = service(jdbc, rest,
             new MockEnvironment()
                 .withProperty("github.reel-token", "test-token")
                 .withProperty("github.reel-repository", "Codepixel-Gourav/portfolio")
@@ -88,13 +86,16 @@ class InstagramAutomationServiceTest {
         HttpEntity<?> entity = (HttpEntity<?>) rest.request;
         Map<?, ?> body = (Map<?, ?>) entity.getBody();
         Map<?, ?> inputs = (Map<?, ?>) body.get("inputs");
-        JsonNode storyboard = new ObjectMapper().readTree(new String(
-            Base64.getDecoder().decode((String) inputs.get("storyboard_b64")), StandardCharsets.UTF_8));
 
         assertEquals("52", inputs.get("post_id"));
-        assertEquals(storyboard.path("style").asText(), inputs.get("style"));
-        assertEquals(10, storyboard.path("script").path("lines").size());
-        assertEquals(10, storyboard.path("shots").size());
+        assertEquals("OAuth token workflows", inputs.get("topic"));
+        assertEquals("night-file", inputs.get("style"));
+        assertTrue(inputs.get("hook").toString().contains("OAuth token workflows"));
+        assertTrue(inputs.get("angle").toString().contains("engineering guardrail"));
+        assertEquals("https://portfolio-ic6d.onrender.com/api/public/social-reel/52",
+            inputs.get("callback_url"));
+        assertTrue(!inputs.containsKey("storyboard_b64"));
+        assertTrue(jdbc.sql.contains("INSERT INTO used_topics"));
     }
 
     @Test
@@ -111,12 +112,12 @@ class InstagramAutomationServiceTest {
 
     private InstagramAutomationService service(JdbcTemplate jdbc, RestTemplate rest) {
         return new InstagramAutomationService(jdbc, rest, new ObjectMapper(),
-            new ReelGeneratorService(new ObjectMapper(), new MockEnvironment()), new MockEnvironment());
+            new ReelGeneratorService(jdbc, new ObjectMapper(), new MockEnvironment()), new MockEnvironment());
     }
 
     private InstagramAutomationService service(JdbcTemplate jdbc, RestTemplate rest, MockEnvironment env) {
         return new InstagramAutomationService(jdbc, rest, new ObjectMapper(),
-            new ReelGeneratorService(new ObjectMapper(), env), env);
+            new ReelGeneratorService(jdbc, new ObjectMapper(), env), env);
     }
 
     private static class CapturingRestTemplate extends RestTemplate {
@@ -149,6 +150,19 @@ class InstagramAutomationServiceTest {
     private static class StubJdbcTemplate extends JdbcTemplate {
         private String sql;
         private Object[] arguments;
+
+        @Override
+        public <T> List<T> query(String sql, org.springframework.jdbc.core.RowMapper<T> rowMapper) {
+            this.sql = sql;
+            return List.of();
+        }
+
+        @Override
+        public <T> List<T> query(String sql, org.springframework.jdbc.core.RowMapper<T> rowMapper, Object... args) {
+            this.sql = sql;
+            this.arguments = args;
+            return List.of();
+        }
 
         @Override
         public int update(String sql, Object... args) {
