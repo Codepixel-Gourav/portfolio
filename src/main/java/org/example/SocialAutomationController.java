@@ -172,7 +172,7 @@ public class SocialAutomationController {
         return ResponseEntity.badRequest().body(Map.of("message", exception.getMessage()));
     }
 
-    public record ReelRenderFailureRequest(@NotBlank @Size(max = 1000) String message) { }
+    public record ReelRenderFailureRequest(@NotBlank @Size(max = 2000) String message) { }
 
     public record PublishingRequest(boolean enabled) { }
 
