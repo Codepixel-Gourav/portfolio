@@ -119,9 +119,7 @@ public class SocialAutomationController {
             @PathVariable long postId,
             @RequestHeader(name = "X-Reel-Secret", required = false) String receivedSecret,
             HttpServletRequest request) throws IOException {
-        if (reelRenderSecret.isBlank() || receivedSecret == null
-                || !MessageDigest.isEqual(reelRenderSecret.getBytes(StandardCharsets.UTF_8),
-                    receivedSecret.getBytes(StandardCharsets.UTF_8))) {
+        if (!validReelRenderSecret(receivedSecret)) {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
                 .body(Map.of("message", "Invalid Reel upload credentials."));
         }
@@ -144,10 +142,36 @@ public class SocialAutomationController {
         return ResponseEntity.ok(Map.of("status", "uploaded"));
     }
 
+    @PostMapping(value = "/api/public/social-reel/{postId}/failure", consumes = MediaType.APPLICATION_JSON_VALUE)
+    public ResponseEntity<Map<String, String>> reportReelRenderFailure(
+            @PathVariable long postId,
+            @RequestHeader(name = "X-Reel-Secret", required = false) String receivedSecret,
+            @Valid @RequestBody ReelRenderFailureRequest request) {
+        if (!validReelRenderSecret(receivedSecret)) return invalidReelRenderCredentials();
+        if (!automation.markReelRenderFailed(postId, request.message())) {
+            return ResponseEntity.status(HttpStatus.CONFLICT)
+                .body(Map.of("message", "The Reel is no longer pending approval; its status was not changed."));
+        }
+        return ResponseEntity.ok(Map.of("status", "failed", "message", "Reel render failure recorded."));
+    }
+
+    private boolean validReelRenderSecret(String receivedSecret) {
+        return !reelRenderSecret.isBlank() && receivedSecret != null
+            && MessageDigest.isEqual(reelRenderSecret.getBytes(StandardCharsets.UTF_8),
+                receivedSecret.getBytes(StandardCharsets.UTF_8));
+    }
+
+    private ResponseEntity<Map<String, String>> invalidReelRenderCredentials() {
+        return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
+            .body(Map.of("message", "Invalid Reel failure callback credentials."));
+    }
+
     @ExceptionHandler({IllegalArgumentException.class, IllegalStateException.class})
     public ResponseEntity<Map<String, String>> invalidAction(RuntimeException exception) {
         return ResponseEntity.badRequest().body(Map.of("message", exception.getMessage()));
     }
+
+    public record ReelRenderFailureRequest(@NotBlank @Size(max = 1000) String message) { }
 
     public record PublishingRequest(boolean enabled) { }
 

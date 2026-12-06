@@ -52,6 +52,20 @@ class InstagramAutomationServiceTest {
         assertEquals(42L, jdbc.arguments[1]);
     }
 
+    @Test
+    void marksPendingReelFailedWithRendererMessage() {
+        StubJdbcTemplate jdbc = new StubJdbcTemplate();
+        InstagramAutomationService automation = service(jdbc, new StubRestTemplate());
+
+        assertTrue(automation.markReelRenderFailed(42, "FFmpeg frame rendering timed out."));
+
+        assertTrue(jdbc.sql.contains("status='FAILED'"));
+        assertTrue(jdbc.sql.contains("COALESCE(media_type,'IMAGE')='REEL'"));
+        assertTrue(jdbc.sql.contains("status='PENDING_APPROVAL'"));
+        assertEquals("FFmpeg frame rendering timed out.", jdbc.arguments[0]);
+        assertEquals(42L, jdbc.arguments[1]);
+    }
+
     private InstagramAutomationService service(JdbcTemplate jdbc, RestTemplate rest) {
         return new InstagramAutomationService(jdbc, rest, new ObjectMapper(),
             new ReelGeneratorService(new ObjectMapper(), new MockEnvironment()), new MockEnvironment());

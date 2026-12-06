@@ -61,7 +61,8 @@ public class AdminSecurityConfig {
                         .ignoringRequestMatchers(
                                 "/webhooks/meta/instagram",
                                 "/webhooks/telegram/instagram",
-                                "/api/public/social-reel/*/upload"))
+                                "/api/public/social-reel/*/upload",
+                                "/api/public/social-reel/*/failure"))
                 .securityContext(context -> context
                         .securityContextRepository(securityContextRepository)
                         .requireExplicitSave(true))

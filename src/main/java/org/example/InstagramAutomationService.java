@@ -387,6 +387,23 @@ public class InstagramAutomationService {
         return reelGenerator.saveUploadedReel(postId, input, contentLength);
     }
 
+    public boolean markReelRenderFailed(long postId, String reason) {
+        String failureReason = reason == null || reason.isBlank()
+            ? "GitHub Actions Reel rendering failed without an error message."
+            : sanitizedMetaErrorBody(reason);
+        int updated = jdbc.update("""
+            UPDATE instagram_posts
+            SET status='FAILED',failure_note=?,updated_at=CURRENT_TIMESTAMP
+            WHERE id=? AND COALESCE(media_type,'IMAGE')='REEL' AND status='PENDING_APPROVAL'
+            """, failureReason, postId);
+        if (updated > 0) {
+            LOG.error("GitHub Actions Reel rendering failed; postId={}, reason={}", postId, failureReason);
+        } else {
+            LOG.warn("GitHub Actions Reel failure callback ignored because the post is no longer pending; postId={}", postId);
+        }
+        return updated > 0;
+    }
+
     public ApprovalPost pendingReelApproval(long postId) {
         return DataAccessUtils.singleResult(jdbc.query("""
             SELECT id,title,image_heading,image_subheading,caption,scheduled_at,COALESCE(media_type,'IMAGE')

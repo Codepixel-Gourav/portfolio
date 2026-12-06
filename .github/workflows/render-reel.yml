@@ -25,61 +25,92 @@ jobs:
     timeout-minutes: 8
     steps:
       - name: Check out source
+        id: checkout
         uses: actions/checkout@v4
-
       - name: Set up Node
+        id: setup_node
         uses: actions/setup-node@v4
         with:
           node-version: "20"
-
       - name: Set up Python
+        id: setup_python
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-
       - name: Install rendering tools
+        id: install_tools
         timeout-minutes: 4
         run: |
+          set -Eeuo pipefail
+          trap 'status=$?; echo "::error::Rendering dependency installation failed (exit $status)." >&2; exit "$status"' ERR
+          echo "[dependencies] Installing FFmpeg, speech synthesis, and Hindi-capable fonts..."
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ffmpeg espeak-ng
+          sudo apt-get install -y --no-install-recommends ffmpeg espeak-ng fontconfig fonts-noto-core fonts-noto-color-emoji
           python -m pip install --upgrade pip
           python -m pip install gTTS edge-tts
           npm ci --no-audit --no-fund
+          echo "[dependencies] Installing Playwright Chromium and Ubuntu browser dependencies..."
           npx playwright install --with-deps chromium
+          command -v ffmpeg >/dev/null || { echo "::error::ffmpeg is missing after installation." >&2; exit 1; }
+          command -v ffprobe >/dev/null || { echo "::error::ffprobe is missing after installation." >&2; exit 1; }
+          command -v espeak-ng >/dev/null || { echo "::error::espeak-ng is missing after installation." >&2; exit 1; }
+          fc-list : family | grep -qi "Noto Sans Devanagari" || { echo "::error::Noto Sans Devanagari font is missing." >&2; exit 1; }
+          python -c "import edge_tts; from gtts import gTTS" || { echo "::error::Python edge-tts/gTTS packages are missing." >&2; exit 1; }
+          echo "[dependencies] Rendering tools, audio providers, fonts, and Chromium are ready."
         working-directory: reel-renderer
 
       - name: Write storyboard
+        id: storyboard
         env:
           STORYBOARD_B64: ${{ inputs.storyboard_b64 }}
         run: |
-          printf '%s' "$STORYBOARD_B64" | base64 --decode > reel-renderer/storyboard.json
-          python -m json.tool reel-renderer/storyboard.json > /dev/null
+          set -Eeuo pipefail
+          echo "[storyboard] Decoding and validating storyboard JSON..."
+          if ! printf '%s' "$STORYBOARD_B64" | base64 --decode > reel-renderer/storyboard.json; then
+            echo "::error::Could not decode storyboard_b64." >&2
+            exit 1
+          fi
+          if ! python -m json.tool reel-renderer/storyboard.json > /dev/null; then
+            echo "::error::Decoded storyboard is not valid JSON." >&2
+            exit 1
+          fi
+          echo "[storyboard] JSON is valid."
 
       - name: Render Reel
-        timeout-minutes: 2
+        id: render
+        timeout-minutes: 4
         run: npm run render
         working-directory: reel-renderer
 
       - name: Verify Reel format
+        id: verify
         timeout-minutes: 1
         run: |
-          ffprobe -v error -select_streams v:0 \
+          set -Eeuo pipefail
+          echo "[verify] Checking Reel dimensions and frame rate..."
+          if ! ffprobe -v error -select_streams v:0 \
             -show_entries stream=width,height,r_frame_rate -of json reel.mp4 \
-            | python -c 'import json,sys; s=json.load(sys.stdin)["streams"][0]; assert (s["width"],s["height"],s["r_frame_rate"]) == (1080,1920,"24/1"), s'
+            | python -c 'import json,sys; s=json.load(sys.stdin)["streams"][0]; assert (s["width"],s["height"],s["r_frame_rate"]) == (1080,1920,"24/1"), s'; then
+            echo "::error::Reel format validation failed; expected 1080x1920 at 24 FPS." >&2
+            exit 1
+          fi
+          echo "[verify] Reel format is valid."
         working-directory: reel-renderer
 
       - name: Upload Reel and send approval preview
+        id: upload
         timeout-minutes: 1
         env:
           POST_ID: ${{ inputs.post_id }}
           REEL_RENDER_SECRET: ${{ secrets.REEL_RENDER_SECRET }}
         run: |
+          set -Eeuo pipefail
           if [[ ! "$POST_ID" =~ ^[0-9]+$ ]]; then
             echo "post_id must be a positive integer" >&2
             exit 1
           fi
           if [[ -z "$REEL_RENDER_SECRET" ]]; then
-            echo "REEL_RENDER_SECRET is not configured" >&2
+            echo "::error::REEL_RENDER_SECRET is not configured." >&2
             exit 1
           fi
           echo "[4/4] Sending callback..."
@@ -90,3 +121,52 @@ jobs:
             -H "Content-Type: video/mp4" \
             --data-binary @reel-renderer/reel.mp4 \
             "https://portfolio-ic6d.onrender.com/api/public/social-reel/$POST_ID/upload"
+
+      - name: Report Reel render failure to Render
+        if: ${{ failure() }}
+        env:
+          POST_ID: ${{ inputs.post_id }}
+          REEL_RENDER_SECRET: ${{ secrets.REEL_RENDER_SECRET }}
+          CHECKOUT_OUTCOME: ${{ steps.checkout.outcome }}
+          NODE_OUTCOME: ${{ steps.setup_node.outcome }}
+          PYTHON_OUTCOME: ${{ steps.setup_python.outcome }}
+          INSTALL_OUTCOME: ${{ steps.install_tools.outcome }}
+          STORYBOARD_OUTCOME: ${{ steps.storyboard.outcome }}
+          RENDER_OUTCOME: ${{ steps.render.outcome }}
+          VERIFY_OUTCOME: ${{ steps.verify.outcome }}
+          UPLOAD_OUTCOME: ${{ steps.upload.outcome }}
+          RENDER_ERROR: ${{ steps.render.outputs.failure_message }}
+        run: |
+          set -Eeuo pipefail
+          if [[ ! "$POST_ID" =~ ^[0-9]+$ ]]; then
+            echo "::error::Cannot notify Render: post_id is not a positive integer." >&2
+            exit 1
+          fi
+          if [[ -z "$REEL_RENDER_SECRET" ]]; then
+            echo "::error::Cannot notify Render: REEL_RENDER_SECRET is not configured." >&2
+            exit 1
+          fi
+          FAILURE_STAGE="preparing the runner"
+          if [[ "$CHECKOUT_OUTCOME" == failure ]]; then FAILURE_STAGE="checking out source"; fi
+          if [[ "$NODE_OUTCOME" == failure ]]; then FAILURE_STAGE="setting up Node"; fi
+          if [[ "$PYTHON_OUTCOME" == failure ]]; then FAILURE_STAGE="setting up Python"; fi
+          if [[ "$INSTALL_OUTCOME" == failure ]]; then FAILURE_STAGE="installing rendering dependencies"; fi
+          if [[ "$STORYBOARD_OUTCOME" == failure ]]; then FAILURE_STAGE="decoding or validating the storyboard"; fi
+          if [[ "$RENDER_OUTCOME" == failure ]]; then FAILURE_STAGE="rendering frames or encoding the Reel"; fi
+          if [[ "$VERIFY_OUTCOME" == failure ]]; then FAILURE_STAGE="verifying the rendered Reel"; fi
+          if [[ "$UPLOAD_OUTCOME" == failure ]]; then FAILURE_STAGE="uploading the Reel or sending its approval preview"; fi
+          FAILURE_MESSAGE="GitHub Actions failed while ${FAILURE_STAGE}."
+          if [[ -n "$RENDER_ERROR" ]]; then
+            FAILURE_MESSAGE="${FAILURE_MESSAGE} ${RENDER_ERROR}"
+          fi
+          FAILURE_MESSAGE="${FAILURE_MESSAGE} Run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          export FAILURE_MESSAGE
+          echo "[failure callback] Updating Render post ${POST_ID}: ${FAILURE_MESSAGE}"
+          python -c 'import json,os; print(json.dumps({"message":os.environ["FAILURE_MESSAGE"]}))' > failure.json
+          curl --fail-with-body --silent --show-error --connect-timeout 10 --max-time 50 \
+            --retry 1 --retry-max-time 55 \
+            -X POST \
+            -H "X-Reel-Secret: $REEL_RENDER_SECRET" \
+            -H "Content-Type: application/json" \
+            --data-binary @failure.json \
+            "https://portfolio-ic6d.onrender.com/api/public/social-reel/$POST_ID/failure"

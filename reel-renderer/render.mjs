@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { access, appendFile, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { chromium } from "playwright";
@@ -24,6 +24,16 @@ const hindiCreatorWords = new Set([
   "sakti", "samajh", "samjho", "se", "socho", "suno", "tab", "toh", "wala", "waale",
   "wali", "wahan", "yahan", "ye",
 ]);
+
+async function runStage(name, operation) {
+  try {
+    return await operation();
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    console.error(`[${name}] failed: ${message}`);
+    throw error;
+  }
+}
 
 function run(command, args, timeoutMs = 45_000) {
   return new Promise((resolve, reject) => {
@@ -168,15 +178,17 @@ function edgeWordTimings(boundaries, sourceDuration, durationMs) {
 }
 
 async function probeDuration(filePath) {
-  const output = await run("ffprobe", [
-    "-v", "error", "-show_entries", "format=duration",
-    "-of", "default=noprint_wrappers=1:nokey=1", filePath,
-  ]);
-  const duration = Number(output);
-  if (!Number.isFinite(duration) || duration <= 0) {
-    throw new Error(`Unable to determine audio duration for ${path.basename(filePath)}.`);
-  }
-  return duration;
+  return runStage("ffprobe audio duration", async () => {
+    const output = await run("ffprobe", [
+      "-v", "error", "-show_entries", "format=duration",
+      "-of", "default=noprint_wrappers=1:nokey=1", filePath,
+    ]);
+    const duration = Number(output);
+    if (!Number.isFinite(duration) || duration <= 0) {
+      throw new Error(`Unable to determine audio duration for ${path.basename(filePath)}.`);
+    }
+    return duration;
+  });
 }
 
 async function synthesizeWithEdgeTts(scene, audioPath, boundaryPath) {
@@ -199,9 +211,11 @@ async function synthesizeWithEdgeTts(scene, audioPath, boundaryPath) {
     "        json.dump(boundaries, output)",
     "asyncio.run(main())",
   ].join("\n");
-  await run("python3", ["-c", program, scene.narration, voice, rate, audioPath, boundaryPath], 20_000);
-  if ((await stat(audioPath)).size === 0) throw new Error("edge-tts created an empty audio file.");
-  return JSON.parse(await readFile(boundaryPath, "utf8"));
+  return runStage("edge-tts synthesis", async () => {
+    await run("python3", ["-c", program, scene.narration, voice, rate, audioPath, boundaryPath], 20_000);
+    if ((await stat(audioPath)).size === 0) throw new Error("edge-tts created an empty audio file.");
+    return JSON.parse(await readFile(boundaryPath, "utf8"));
+  });
 }
 
 async function synthesizeWithGtts(scene, audioPath) {
@@ -211,8 +225,10 @@ async function synthesizeWithGtts(scene, audioPath) {
     "from gtts import gTTS",
     "gTTS(sys.argv[1], lang=sys.argv[2], tld='co.in').save(sys.argv[3])",
   ].join("; ");
-  await run("python3", ["-c", program, scene.narration, language, audioPath], 15_000);
-  if ((await stat(audioPath)).size === 0) throw new Error("gTTS created an empty audio file.");
+  await runStage("gTTS synthesis", async () => {
+    await run("python3", ["-c", program, scene.narration, language, audioPath], 15_000);
+    if ((await stat(audioPath)).size === 0) throw new Error("gTTS created an empty audio file.");
+  });
 }
 
 async function generateNarration(scene, index, workDir) {
@@ -227,48 +243,50 @@ async function generateNarration(scene, index, workDir) {
     boundaries = await synthesizeWithEdgeTts(scene, mp3Path, boundaryPath);
     edgeSourceDuration = await probeDuration(mp3Path);
   } catch (edgeError) {
-    console.warn(`edge-tts failed for scene ${index + 1}; trying gTTS: ${edgeError.message}`);
+    console.error(`[audio scene ${index + 1}] edge-tts failed; trying gTTS: ${edgeError.message}`);
     await rm(mp3Path, { force: true });
     await rm(boundaryPath, { force: true });
     try {
       await synthesizeWithGtts(scene, mp3Path);
     } catch (gttsError) {
-      console.warn(`gTTS failed for scene ${index + 1}; trying espeak-ng: ${gttsError.message}`);
+      console.error(`[audio scene ${index + 1}] gTTS failed; trying espeak-ng: ${gttsError.message}`);
       await rm(mp3Path, { force: true });
       const voice = isHindiNarration(scene.narration) ? "hi" : "en-us";
       let spokenWav = `${prefix}-espeak.wav`;
       try {
-        await run("espeak-ng", ["-v", voice, "-w", spokenWav, scene.narration], 10_000);
+        await runStage("espeak-ng synthesis", () =>
+          run("espeak-ng", ["-v", voice, "-w", spokenWav, scene.narration], 10_000));
       } catch (espeakError) {
         if (voice === "en-us") {
           throw new Error(`All voice providers failed for scene ${index + 1}: ${espeakError.message}`);
         }
         spokenWav = `${prefix}-espeak-en.wav`;
         try {
-          await run("espeak-ng", ["-v", "en-us", "-w", spokenWav, scene.narration], 10_000);
+          await runStage("espeak-ng English fallback synthesis", () =>
+            run("espeak-ng", ["-v", "en-us", "-w", spokenWav, scene.narration], 10_000));
         } catch (englishEspeakError) {
           throw new Error(`All voice providers failed for scene ${index + 1}: ${englishEspeakError.message}`);
         }
       }
-      await run("ffmpeg", [
+      await runStage("ffmpeg espeak audio encoding", () => run("ffmpeg", [
         "-hide_banner", "-loglevel", "error", "-y", "-i", spokenWav,
         "-c:a", "libmp3lame", "-b:a", "128k", mp3Path,
-      ]);
+      ]));
     }
   }
 
-  await run("ffmpeg", [
+  await runStage("ffmpeg narration conversion", () => run("ffmpeg", [
     "-hide_banner", "-loglevel", "error", "-y", "-i", mp3Path, "-vn",
     "-af", "loudnorm=I=-16:TP=-1.5:LRA=11",
     "-ar", "44100", "-ac", "2", "-c:a", "pcm_s16le", wavPath,
-  ]);
+  ]));
   const speechDurationMs = (await probeDuration(wavPath)) * 1000;
   const paddedPath = `${prefix}-padded.wav`;
-  await run("ffmpeg", [
+  await runStage("ffmpeg narration padding", () => run("ffmpeg", [
     "-hide_banner", "-loglevel", "error", "-y", "-i", wavPath,
     "-af", "apad=pad_dur=0.22",
     "-ar", "44100", "-ac", "2", "-c:a", "pcm_s16le", paddedPath,
-  ]);
+  ]));
   wavPath = paddedPath;
   const duration = await probeDuration(wavPath);
   const durationMs = duration * 1000;
@@ -286,8 +304,16 @@ async function waitForDrain(stream) {
 }
 
 async function main() {
-  const storyboard = JSON.parse(await readFile(storyboardPath, "utf8"));
-  validateStoryboard(storyboard);
+  const storyboard = await runStage("storyboard JSON parsing and validation", async () => {
+    let value;
+    try {
+      value = JSON.parse(await readFile(storyboardPath, "utf8"));
+    } catch (error) {
+      throw new Error(`Unable to read or parse ${storyboardPath}: ${error.message}`);
+    }
+    validateStoryboard(value);
+    return value;
+  });
   const workDir = await mkdtemp(path.join(rendererDir, ".render-work-"));
   let browser;
   try {
@@ -313,11 +339,11 @@ async function main() {
     await writeFile(concatList, audioScenes.map(({ wavPath }) =>
       `file ${concatQuote(wavPath)}`).join("\n") + "\n");
     const audioPath = path.join(workDir, "voiceover.wav");
-    await run("ffmpeg", [
+    await runStage("ffmpeg voiceover encoding", () => run("ffmpeg", [
       "-hide_banner", "-loglevel", "error", "-y",
       "-f", "concat", "-safe", "0", "-i", concatList,
       "-ar", "44100", "-ac", "2", "-c:a", "pcm_s16le", audioPath,
-    ]);
+    ]));
     const totalDuration = await probeDuration(audioPath);
     if (!Number.isFinite(totalDuration) || totalDuration <= 0) {
       throw new Error("Unable to determine the combined voiceover duration.");
@@ -326,33 +352,50 @@ async function main() {
     storyboard.scenes.at(-1).durationMs += totalDuration * 1000 - sceneDurationMs;
     await writeFile(storyboardPath, `${JSON.stringify(storyboard, null, 2)}\n`);
 
-    browser = await chromium.launch({
-      headless: true,
-      args: ["--no-sandbox", "--disable-dev-shm-usage"],
-      timeout: 15_000,
+    browser = await runStage("Playwright Chromium launch", async () => {
+      const executable = chromium.executablePath();
+      try {
+        await access(executable);
+      } catch {
+        throw new Error(`Playwright Chromium binary is missing at ${executable}. Install it with "npx playwright install --with-deps chromium".`);
+      }
+      console.log(`[browser] Launching Chromium from ${executable} with --no-sandbox and --disable-dev-shm-usage.`);
+      try {
+        return await chromium.launch({
+          headless: true,
+          args: ["--no-sandbox", "--disable-dev-shm-usage"],
+          timeout: 15_000,
+        });
+      } catch (error) {
+        throw new Error(`Chromium launch failed. Check Playwright system dependencies and installed fonts/audio packages: ${error.message}`);
+      }
     });
-    const page = await browser.newPage({
-      viewport: { width: 1080, height: 1920 },
-      deviceScaleFactor: 1,
+    const page = await runStage("Playwright page and template setup", async () => {
+      const newPage = await browser.newPage({
+        viewport: { width: 1080, height: 1920 },
+        deviceScaleFactor: 1,
+      });
+      newPage.setDefaultTimeout(10_000);
+      newPage.setDefaultNavigationTimeout(15_000);
+      await newPage.goto(pathToFileURL(path.join(rendererDir, "template.html")).href, {
+        waitUntil: "load",
+        timeout: 15_000,
+      });
+      await withTimeout(
+        newPage.evaluate((value) => window.__SET_STORYBOARD__(value), storyboard),
+        10_000,
+        "Initializing Reel template",
+      );
+      return newPage;
     });
-    page.setDefaultTimeout(10_000);
-    page.setDefaultNavigationTimeout(15_000);
-    await page.goto(pathToFileURL(path.join(rendererDir, "template.html")).href, {
-      waitUntil: "load",
-      timeout: 15_000,
-    });
-    await withTimeout(
-      page.evaluate((value) => window.__SET_STORYBOARD__(value), storyboard),
-      10_000,
-      "Initializing Reel template",
-    );
 
     console.log(`[2/4] Rendering frames at ${captureFrameRate} FPS...`);
     const output = spawn("ffmpeg", [
       "-hide_banner", "-loglevel", "error", "-y",
-      "-f", "image2pipe", "-vcodec", "mjpeg", "-framerate", String(captureFrameRate), "-i", "pipe:0",
-      "-i", audioPath,
-      "-f", "lavfi", "-i",
+      "-thread_queue_size", "512", "-f", "image2pipe", "-vcodec", "mjpeg",
+      "-framerate", String(captureFrameRate), "-i", "pipe:0",
+      "-thread_queue_size", "512", "-i", audioPath,
+      "-thread_queue_size", "512", "-f", "lavfi", "-i",
       `sine=frequency=55:sample_rate=44100:duration=${totalDuration}:amplitude=1,volume=-25dB,tremolo=f=0.75:d=0.2`,
       "-filter_complex", "[1:a][2:a]amix=inputs=2:duration=first:dropout_transition=0,alimiter=limit=0.95[aout]",
       "-map", "0:v:0", "-map", "[aout]",
@@ -366,8 +409,10 @@ async function main() {
     const ffmpegDone = waitForChild(output).catch((error) => { ffmpegError = error; });
     const frameCount = Math.ceil(totalDuration * captureFrameRate) + 2;
     console.log("[3/4] Encoding MP4 at 24 FPS while frames stream...");
+    let currentFrame = 0;
     try {
       for (let frame = 0; frame < frameCount; frame += 1) {
+        currentFrame = frame + 1;
         if (ffmpegError) throw ffmpegError;
         const timeMs = frame * 1000 / captureFrameRate;
         await withTimeout(
@@ -394,6 +439,7 @@ async function main() {
       output.stdin.destroy();
       output.kill();
       await ffmpegDone;
+      console.error(`[ffmpeg/frame rendering] failed at frame ${currentFrame}/${frameCount}: ${error.message}`);
       throw error;
     }
     const outputStats = await stat(outputPath);
@@ -405,7 +451,16 @@ async function main() {
   }
 }
 
-main().catch((error) => {
-  console.error(error.message);
+main().catch(async (error) => {
+  const message = error instanceof Error ? error.message : String(error);
+  console.error(`[render] failed: ${error instanceof Error ? error.stack : message}`);
+  if (process.env.GITHUB_OUTPUT) {
+    const outputMessage = message.replace(/\s+/gu, " ").slice(0, 600);
+    try {
+      await appendFile(process.env.GITHUB_OUTPUT, `failure_message=${outputMessage}\n`, "utf8");
+    } catch (outputError) {
+      console.error(`[render] could not write GitHub Actions failure output: ${outputError.message}`);
+    }
+  }
   process.exitCode = 1;
 });
